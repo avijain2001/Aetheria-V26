@@ -2847,6 +2847,7 @@ body[data-theme="newspaper"][data-mode="light"] .journey-milestone.latest .journ
     justify-content: flex-end !important;
     gap: 6px !important;
     flex-shrink: 0 !important;
+  }
 
   .action-btn {
     width: 32px !important;
@@ -2929,6 +2930,36 @@ body[data-theme="newspaper"][data-mode="light"] .journey-milestone.latest .journ
     padding: 18px 14px !important;
     position: relative !important;
     overflow: visible !important;
+  }
+  .panel-modal {
+    position: fixed !important;
+    top: 58px !important;
+    bottom: calc(var(--bottom-nav-height, 56px) + env(safe-area-inset-bottom, 20px) + 12px) !important;
+    left: 12px !important;
+    right: 12px !important;
+    width: auto !important;
+    max-width: 480px !important;
+    margin: 0 auto !important;
+    height: auto !important;
+    max-height: none !important;
+    padding: 16px 14px 24px !important;
+    border-radius: 18px !important;
+    overflow-y: auto !important;
+    overscroll-behavior: contain !important;
+    -webkit-overflow-scrolling: touch !important;
+    scrollbar-width: thin !important;
+    scrollbar-color: var(--line-strong) transparent !important;
+    box-sizing: border-box !important;
+  }
+  .panel-modal::-webkit-scrollbar {
+    width: 3.5px !important;
+  }
+  .panel-modal::-webkit-scrollbar-track {
+    background: transparent !important;
+  }
+  .panel-modal::-webkit-scrollbar-thumb {
+    background: var(--line-strong) !important;
+    border-radius: 999px !important;
   }
 }
 
