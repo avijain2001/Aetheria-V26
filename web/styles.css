@@ -2684,52 +2684,7 @@ body[data-theme="newspaper"][data-mode="light"] .journey-milestone.latest .journ
   .journey-milestone.latest .journey-node, .journey-pulse-ring { animation: none !important; }
 }
 
-/* Subtle Live System Clock in Topbar (Stacked 2-line Time & Date) */
-.topbar-live-clock {
-  display: flex !important;
-  flex-direction: column !important;
-  align-items: flex-end !important;
-  justify-content: center !important;
-  line-height: 1.15 !important;
-  gap: 1px !important;
-  flex-shrink: 0 !important;
-  margin-right: 6px !important;
-  user-select: none !important;
-  pointer-events: none !important;
-  background: transparent !important;
-  border: none !important;
-  padding: 0 !important;
-  opacity: 0.75 !important;
-}
-.live-clock-time {
-  display: block !important;
-  font-size: 9.5px !important;
-  font-weight: 600 !important;
-  color: var(--ink-muted) !important;
-  opacity: 0.75 !important;
-  font-variant-numeric: tabular-nums !important;
-  letter-spacing: 0.02em !important;
-  white-space: nowrap !important;
-  line-height: 1.15 !important;
-  text-align: right !important;
-}
-.live-clock-date {
-  display: block !important;
-  font-size: 7.5px !important;
-  font-weight: 500 !important;
-  color: var(--ink-muted) !important;
-  opacity: 0.5 !important;
-  letter-spacing: 0.04em !important;
-  text-transform: uppercase !important;
-  white-space: nowrap !important;
-  line-height: 1.15 !important;
-  text-align: right !important;
-}
-@media (max-width: 900px) {
-  .topbar-live-clock {
-    display: none !important;
-  }
-}
+
 
 /* Centered Stack Controls: Nav Buttons Above, Progress Row with Count Below */
 .hero-feature .story-stack-controls {
@@ -2892,10 +2847,7 @@ body[data-theme="newspaper"][data-mode="light"] .journey-milestone.latest .journ
     justify-content: flex-end !important;
     gap: 6px !important;
     flex-shrink: 0 !important;
-  }
-  .topbar-live-clock {
-    display: none !important;
-  }
+
   .action-btn {
     width: 32px !important;
     height: 32px !important;

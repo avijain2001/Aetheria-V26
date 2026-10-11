@@ -1598,7 +1598,8 @@
         return;
       }
       if (state.route === 'Home') {
-        if (forceRender) await renderRoute();
+        const isWarmingUpView = $('mainView')?.querySelector('.section-kicker')?.textContent?.includes('STARTING AETHERIA');
+        if (forceRender || isWarmingUpView) await renderRoute();
       } else {
         if (forceRender) {
           await renderRoute();
@@ -1780,19 +1781,8 @@
     $('marketsLink')?.addEventListener('click', () => navigate('Markets'));
   }
 
-  function updateLiveClock() {
-    const el = $('topbarLiveClock');
-    if (!el) return;
-    const now = new Date();
-    const dateStr = now.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
-    const timeStr = now.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
-    el.innerHTML = `<span class="live-clock-time" style="display:block;font-size:9.5px;font-weight:600;line-height:1.15;color:var(--ink-muted);opacity:0.7;letter-spacing:0.02em;white-space:nowrap;text-align:right;">${esc(timeStr)}</span><span class="live-clock-date" style="display:block;font-size:7.5px;font-weight:500;line-height:1.15;color:var(--ink-muted);opacity:0.45;letter-spacing:0.04em;text-transform:uppercase;white-space:nowrap;text-align:right;">${esc(dateStr)}</span>`;
-  }
-
   function init() {
     initAppearance(); initNavigation();
-    updateLiveClock();
-    setInterval(updateLiveClock, 1000);
     try {
       const cached = localStorage.getItem('aetheria-cached-markets');
       if (cached) {

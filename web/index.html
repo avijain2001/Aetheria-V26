@@ -4109,46 +4109,7 @@ body[data-mode="light"] .bottom-nav, body[data-mode="light"] .bottom-nav-inner {
   gap: 8px !important;
   flex-shrink: 0 !important;
 }
-.topbar-live-clock {
-  display: flex !important;
-  flex-direction: column !important;
-  align-items: flex-end !important;
-  justify-content: center !important;
-  line-height: 1.15 !important;
-  gap: 1px !important;
-  flex-shrink: 0 !important;
-  margin-right: 6px !important;
-  user-select: none !important;
-  pointer-events: none !important;
-  background: transparent !important;
-  border: none !important;
-  padding: 0 !important;
-  opacity: 0.75 !important;
-}
-.live-clock-time {
-  display: block !important;
-  font-size: 9.5px !important;
-  font-weight: 600 !important;
-  color: var(--ink-muted) !important;
-  opacity: 0.75 !important;
-  font-variant-numeric: tabular-nums !important;
-  letter-spacing: 0.02em !important;
-  white-space: nowrap !important;
-  line-height: 1.15 !important;
-  text-align: right !important;
-}
-.live-clock-date {
-  display: block !important;
-  font-size: 7.5px !important;
-  font-weight: 500 !important;
-  color: var(--ink-muted) !important;
-  opacity: 0.5 !important;
-  letter-spacing: 0.04em !important;
-  text-transform: uppercase !important;
-  white-space: nowrap !important;
-  line-height: 1.15 !important;
-  text-align: right !important;
-}
+
 
 @media (max-width: 900px) {
   .topbar {
@@ -4210,9 +4171,7 @@ body[data-mode="light"] .bottom-nav, body[data-mode="light"] .bottom-nav-inner {
     margin: 0 !important;
     padding: 0 !important;
   }
-  .topbar-live-clock {
-    display: none !important;
-  }
+
   .action-btn {
     width: 32px !important;
     height: 32px !important;
@@ -4331,7 +4290,6 @@ body[data-mode="light"] .bottom-nav, body[data-mode="light"] .bottom-nav-inner {
     </nav>
     
     <div class="top-actions">
-      <div class="topbar-live-clock" id="topbarLiveClock" aria-label="Current date and time" title="Live system date and time"></div>
       <button class="action-btn" id="searchBtn" aria-label="Search">⌕</button>
       <button class="action-btn" id="themeBtn" aria-label="Appearance">☼</button>
       
@@ -4522,6 +4480,6 @@ body[data-mode="light"] .bottom-nav, body[data-mode="light"] .bottom-nav-inner {
   </div>
 </div>
 
-<script src="/app.js?v=26.8" defer></script>
+<script src="/app.js?v=26.9" defer></script>
 </body>
 </html>
