@@ -3789,6 +3789,7 @@ body[data-mode="light"] .bottom-nav, body[data-mode="light"] .bottom-nav-inner {
   .latest-main h3 {
     font-size: 14px !important;
   }
+}
 /* --- Sleek Minimal Stack Controls Matching Screenshot 2 --- */
 .hero-feature .visual-tag-top {
   position: absolute !important;
@@ -4091,7 +4092,7 @@ body[data-mode="light"] .bottom-nav, body[data-mode="light"] .bottom-nav-inner {
   text-overflow: ellipsis !important;
 }
 
-/* Subtle Live System Clock in Topbar (Stacked 2-line Time & Date) */
+/* Topbar Core & Desktop Layout */
 .topbar {
   height: 64px !important;
   min-height: 64px !important;
@@ -4100,18 +4101,32 @@ body[data-mode="light"] .bottom-nav, body[data-mode="light"] .bottom-nav-inner {
   align-items: center !important;
   justify-content: space-between !important;
   gap: 16px !important;
-  overflow: hidden !important;
+  overflow: visible !important;
+}
+.brand {
+  flex: 0 0 auto !important;
+}
+.main-nav {
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  display: flex !important;
+  justify-content: center !important;
+  overflow-x: auto !important;
+  scrollbar-width: none !important;
+}
+.main-nav::-webkit-scrollbar {
+  display: none !important;
 }
 .top-actions {
   display: flex !important;
   align-items: center !important;
   justify-content: flex-end !important;
   gap: 8px !important;
-  flex-shrink: 0 !important;
+  flex: 0 0 auto !important;
 }
 
-
-@media (max-width: 900px) {
+/* Universal Mobile Portrait & Small Screens: 2-Tier Header Layout */
+@media (max-width: 900px) and (orientation: portrait), (max-width: 720px) {
   .topbar {
     display: grid !important;
     grid-template-columns: 1fr auto !important;
@@ -4121,11 +4136,12 @@ body[data-mode="light"] .bottom-nav, body[data-mode="light"] .bottom-nav-inner {
     height: auto !important;
     min-height: auto !important;
     max-height: none !important;
-    padding: 10px 0 6px !important;
+    padding: calc(6px + env(safe-area-inset-top, 0px)) 0 8px !important;
     align-items: center !important;
     border-bottom: 1px solid var(--line) !important;
     overflow: visible !important;
     box-sizing: border-box !important;
+    width: 100% !important;
   }
   .brand {
     grid-column: 1 !important;
@@ -4137,10 +4153,10 @@ body[data-mode="light"] .bottom-nav, body[data-mode="light"] .bottom-nav-inner {
     max-width: none !important;
   }
   .brand-mark {
-    width: 30px !important;
-    height: 30px !important;
-    min-width: 30px !important;
-    flex: 0 0 30px !important;
+    width: 32px !important;
+    height: 32px !important;
+    min-width: 32px !important;
+    flex: 0 0 32px !important;
   }
   .brand-mark svg {
     width: 22px !important;
@@ -4152,10 +4168,11 @@ body[data-mode="light"] .bottom-nav, body[data-mode="light"] .bottom-nav-inner {
     flex-direction: column !important;
   }
   .brand-name {
-    font-size: 14px !important;
+    font-size: 14.5px !important;
     letter-spacing: 0.12em !important;
     white-space: nowrap !important;
     line-height: 1.1 !important;
+    font-weight: 800 !important;
   }
   .brand-sub {
     display: none !important;
@@ -4257,10 +4274,14 @@ body[data-mode="light"] .bottom-nav, body[data-mode="light"] .bottom-nav-inner {
   .page {
     padding-bottom: calc(var(--bottom-nav-height, 56px) + env(safe-area-inset-bottom, 20px) + 80px) !important;
   }
+  .panel-backdrop {
+    z-index: 590 !important;
+  }
   .panel-modal {
     position: fixed !important;
-    top: 58px !important;
-    bottom: calc(var(--bottom-nav-height, 56px) + env(safe-area-inset-bottom, 20px) + 12px) !important;
+    z-index: 600 !important;
+    top: max(56px, calc(env(safe-area-inset-top, 0px) + 52px)) !important;
+    bottom: calc(var(--bottom-nav-height, 56px) + env(safe-area-inset-bottom, 20px) + 16px) !important;
     left: 12px !important;
     right: 12px !important;
     width: auto !important;
@@ -4268,14 +4289,15 @@ body[data-mode="light"] .bottom-nav, body[data-mode="light"] .bottom-nav-inner {
     margin: 0 auto !important;
     height: auto !important;
     max-height: none !important;
-    padding: 16px 14px 24px !important;
-    border-radius: 18px !important;
+    padding: 18px 16px 40px !important;
+    border-radius: 20px !important;
     overflow-y: auto !important;
     overscroll-behavior: contain !important;
     -webkit-overflow-scrolling: touch !important;
     scrollbar-width: thin !important;
-    scrollbar-color: var(--line-strong) transparent !important;
+    scrollbar-color: rgba(255, 255, 255, 0.28) transparent !important;
     box-sizing: border-box !important;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.7) !important;
   }
   .panel-modal::-webkit-scrollbar {
     width: 3.5px !important;
@@ -4284,8 +4306,98 @@ body[data-mode="light"] .bottom-nav, body[data-mode="light"] .bottom-nav-inner {
     background: transparent !important;
   }
   .panel-modal::-webkit-scrollbar-thumb {
-    background: var(--line-strong) !important;
+    background: rgba(255, 255, 255, 0.28) !important;
     border-radius: 999px !important;
+  }
+}
+
+/* Mobile Landscape Mode: Sleek Single-Row Header with Scrollable Navigation */
+@media (orientation: landscape) and (max-height: 520px) {
+  .topbar {
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 10px !important;
+    height: 48px !important;
+    min-height: 48px !important;
+    max-height: 48px !important;
+    padding: 0 10px !important;
+    overflow: visible !important;
+    border-bottom: 1px solid var(--line) !important;
+  }
+  .brand {
+    flex: 0 0 auto !important;
+    display: flex !important;
+    align-items: center !important;
+    gap: 8px !important;
+    min-width: 0 !important;
+  }
+  .brand-mark {
+    width: 28px !important;
+    height: 28px !important;
+    flex: 0 0 28px !important;
+  }
+  .brand-mark svg {
+    width: 18px !important;
+    height: 18px !important;
+  }
+  .brand-name {
+    font-size: 13.5px !important;
+    letter-spacing: 0.1em !important;
+    white-space: nowrap !important;
+  }
+  .brand-sub {
+    display: none !important;
+  }
+  .main-nav {
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
+    display: flex !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    -webkit-overflow-scrolling: touch !important;
+    scrollbar-width: none !important;
+    gap: 5px !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    justify-content: flex-start !important;
+    align-items: center !important;
+  }
+  .main-nav::-webkit-scrollbar {
+    display: none !important;
+  }
+  .main-nav button {
+    flex: 0 0 auto !important;
+    padding: 5px 10px !important;
+    font-size: 11px !important;
+    border-radius: 999px !important;
+  }
+  .top-actions {
+    flex: 0 0 auto !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: flex-end !important;
+    gap: 6px !important;
+  }
+  .action-btn {
+    width: 28px !important;
+    height: 28px !important;
+    font-size: 13px !important;
+  }
+  .user-name {
+    display: none !important;
+  }
+  .user-avatar {
+    width: 28px !important;
+    height: 28px !important;
+    font-size: 10px !important;
+  }
+  .panel-modal {
+    top: 8px !important;
+    bottom: 8px !important;
+    max-width: 520px !important;
+    padding: 14px 16px 28px !important;
   }
 }
 </style>
@@ -4510,6 +4622,6 @@ body[data-mode="light"] .bottom-nav, body[data-mode="light"] .bottom-nav-inner {
   </div>
 </div>
 
-<script src="/app.js?v=27.0" defer></script>
+<script src="/app.js?v=27.2" defer></script>
 </body>
 </html>
