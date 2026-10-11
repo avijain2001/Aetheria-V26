@@ -1029,7 +1029,7 @@
       const footer = `<div class="india-item-footer"><span class="india-item-time">${publicationMarkup(pub, x.last_seen)}</span><div class="india-item-actions">${actionTools(x)}</div></div>`;
       const status = x.status ? `<div class="india-live">${esc(x.status.toUpperCase())}</div>` : '';
       const image = safeSourceUrl(x.image_url);
-      const imageMarkup = image ? `<img class="india-photo" src="${esc(image)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.closest('.india-feature')?.classList.add('text-only');this.remove()">` : '';
+      const imageMarkup = image ? `<img class="india-photo" src="${esc(image)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.closest('.india-feature')?.classList.remove('has-image');this.closest('.india-feature')?.classList.add('text-only');this.remove()">` : '';
       return `<div class="india-feature ${image ? 'has-image' : 'text-only'}" ${action} tabindex="0" role="group" aria-label="Open story: ${esc(x.title)}">${imageMarkup}<div class="india-feature-content"><div class="india-item-top"><small class="india-item-category">${esc((x.topic || 'INDIA').toUpperCase())}</small>${status}</div><div class="india-title" ${langAttr(x, x.title)}>${esc(x.title)}</div>${footer}</div></div>`;
     }).join('');
 
