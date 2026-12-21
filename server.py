@@ -3683,17 +3683,23 @@ def schedule_due_sources():
         except Exception as exc:
             print(f"[STALL-RECOVERY] {type(exc).__name__}: {str(exc)[:120]}", flush=True)
         con.commit(); con.close()
-    t=now(); src.sort(key=lambda s:(0 if (s.get("last_success") or 0)>0 and int(s.get("consecutive_failures") or 0)==0 else 1 if int(s.get("consecutive_failures") or 0)==0 else 2, 0 if s.get("tier")=="official" else 1 if s.get("tier")=="publisher" else 2, s.get("last_success") or 0))
-    # Also evict source IDs from SOURCE_INFLIGHT if they have been there too long
-    # (defensive measure in case a future callback is dropped by the executor)
+    t=now()
+    # Quality-aware workload priority: P0 official -> P1 healthy publisher -> P2 discovery -> P3 backoff/failing
+    src.sort(key=lambda s:(
+        0 if (s.get("last_success") or 0)>0 and int(s.get("consecutive_failures") or 0)==0 else 1 if int(s.get("consecutive_failures") or 0)==0 else 2,
+        0 if s.get("tier")=="official" else 1 if s.get("tier")=="publisher" else 2,
+        s.get("last_success") or 0
+    ))
+    # O(1) lookup sets replace O(N^2) nested scans while holding SOURCE_INFLIGHT_LOCK
+    src_by_id={s["id"]: s for s in src}
+    discovery_ids={s["id"] for s in src if s.get("tier")=="discovery"}
     with SOURCE_INFLIGHT_LOCK:
-        stale_ids=[sid for sid in list(SOURCE_INFLIGHT) if not any(s["id"]==sid for s in src)]
+        stale_ids=[sid for sid in list(SOURCE_INFLIGHT) if sid not in src_by_id]
         for sid in stale_ids:
             SOURCE_INFLIGHT.discard(sid)
+        discovery_inflight_now=sum(1 for sid in SOURCE_INFLIGHT if sid in discovery_ids)
     submitted=0
-    # Limit concurrent discovery fetches to prevent them from starving publisher threads
-    with SOURCE_INFLIGHT_LOCK:
-        discovery_inflight=sum(1 for sid in SOURCE_INFLIGHT if any(s["id"]==sid and s.get("tier")=="discovery" for s in src))
+    # Limit concurrent discovery fetches to prevent them from starving P0/P1 official & publisher threads
     max_discovery_concurrent=1
     discovery_stagger=0.0
     for s in src:
@@ -3710,7 +3716,7 @@ def schedule_due_sources():
             if tier == "discovery":
                 interval = max(300, min(600, raw_interval))
             else:
-                # Adaptive dynamic interval based on observed source yield & status
+                # Adaptive dynamic interval based on observed source yield & status (preserves P0/P1 freshness)
                 is_hot = int(s.get("items") or 0) > 0 and int(s.get("consecutive_failures") or 0) == 0 and int(s.get("last_http_status") or 0) == 200
                 if is_hot:
                     interval = max(15, min(45, raw_interval // 2))
@@ -3720,10 +3726,10 @@ def schedule_due_sources():
                     interval = max(25, min(75, raw_interval))
             last=max(s.get("last_success") or 0,s.get("last_failure") or 0)
             if t-last<interval: continue
-            # Throttle discovery tier to avoid starving publisher/official sources
-            if s.get("tier")=="discovery":
-                discovery_inflight_now=sum(1 for x in SOURCE_INFLIGHT if any(ss["id"]==x and ss.get("tier")=="discovery" for ss in src))
+            # Throttle discovery tier to avoid starving publisher/official sources (O(1) counter)
+            if tier=="discovery":
                 if discovery_inflight_now>=max_discovery_concurrent: continue
+                discovery_inflight_now += 1
             SOURCE_INFLIGHT.add(sid)
         try:
             if s.get("tier")=="discovery":

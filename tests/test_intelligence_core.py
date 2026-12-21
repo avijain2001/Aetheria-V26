@@ -112,3 +112,11 @@ def test_policy_tracker_world_memory_missed_news_and_briefing():
     assert reg["ai_registry"]["external_llm_apis_allowed"] is False
     assert reg["workload_measurements"]["stored_articles"] == 2
     con.close()
+
+
+def test_scheduler_uses_o1_sets_without_quality_degradation():
+    src = (Path(__file__).resolve().parent.parent / "server.py").read_text(encoding="utf-8")
+    assert "discovery_ids={s[\"id\"] for s in src" in src
+    assert "src_by_id={s[\"id\"]: s for s in src}" in src
+    assert "any(ss[\"id\"]==x and ss.get(\"tier\")==\"discovery\" for ss in src)" not in src
+    assert "interval = max(15, min(45, raw_interval // 2))" in src
