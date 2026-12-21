@@ -176,7 +176,13 @@ class DatabaseConnection:
 
         if self.is_postgres:
             cur = self._conn.cursor()
-            cur.executemany(sql, seq_of_params)
+            params_list = list(seq_of_params)
+            if params_list:
+                try:
+                    import psycopg2.extras
+                    psycopg2.extras.execute_batch(cur, sql, params_list, page_size=200)
+                except Exception:
+                    cur.executemany(sql, params_list)
             return PostgresCursorWrapper(cur)
         else:
             return self._conn.executemany(sql, seq_of_params)
