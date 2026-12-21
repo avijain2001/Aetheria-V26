@@ -3114,12 +3114,15 @@
         });
       }
       const ok = await syncPushSubscriptionWithServer(sub);
+      state.hasLocalPushSub = Boolean(sub);
+      state.lastPushError = ok ? '' : 'Subscription registration pending on backend';
       state.pushDevices = null;
       refreshTopicAlertUI();
       renderNotifSettings();
-      announceAction(ok ? 'Device registered for priority alerts.' : 'Could not save push subscription.', ok ? 'info' : 'error');
+      announceAction(ok ? 'Push ready on this device (background delivery unverified until tested).' : 'Subscription created locally, but backend registration failed.', ok ? 'info' : 'error');
       return ok;
     } catch (err) {
+      state.lastPushError = err?.message || 'Push subscription failed';
       announceAction('Push subscription failed. Ensure HTTPS or localhost is active.', 'error');
       return false;
     }
@@ -3148,11 +3151,13 @@
       }).then(r => r.json());
       state.pushDevices = null;
       if (res?.ok && res?.acceptedByProvider) {
+        state.lastPushError = '';
         const statusTxt = res.status ? ` (HTTP ${res.status})` : '';
-        announceAction(`Accepted by push provider${statusTxt}.`, 'info');
+        announceAction(`Accepted by push provider${statusTxt}. Check your device for system notification.`, 'info');
       } else {
         const errDetail = res?.detail ? `: ${res.detail}` : '';
         const statusTxt = res?.status ? ` (HTTP ${res.status})` : '';
+        state.lastPushError = `Provider rejected${statusTxt}${errDetail}`;
         announceAction(`Delivery failed${statusTxt}${errDetail}`, 'error');
       }
       if ($('notifSettingsView')?.offsetParent !== null) renderNotifSettings();
@@ -3187,23 +3192,100 @@
     }
   }
 
+  function getPushStatusInfo() {
+    if (!window.isSecureContext) {
+      return { state: 'https_required', ready: false, label: 'HTTPS required (use Tailscale HTTPS or production URL)' };
+    }
+    if (!('Notification' in window) || !('PushManager' in window) || !('serviceWorker' in navigator)) {
+      return { state: 'browser_unsupported', ready: false, label: 'Browser unsupported for Web Push' };
+    }
+    if (isIOS() && !isStandaloneMode()) {
+      return { state: 'install_required', ready: false, label: 'Installation required: Safari → Share → Add to Home Screen' };
+    }
+    const perm = Notification.permission;
+    if (perm === 'denied') {
+      return { state: 'permission_denied', ready: false, label: 'Permission denied in browser settings' };
+    }
+    if (perm === 'default') {
+      return { state: 'permission_not_requested', ready: false, label: 'Permission not requested — tap Enable Push' };
+    }
+    if (!state.swReg?.active) {
+      return { state: 'sw_unavailable', ready: false, label: 'Service Worker unavailable or still activating' };
+    }
+    if (!state.hasLocalPushSub && !state.pushSubscribed) {
+      return { state: 'subscription_missing', ready: false, label: 'Subscription missing — tap Enable Push' };
+    }
+    if (state.hasLocalPushSub && !state.pushSubscribed) {
+      return { state: 'registration_pending', ready: false, label: 'Subscription registration pending on backend' };
+    }
+    if (state.lastPushError) {
+      return { state: 'provider_rejected', ready: false, label: state.lastPushError };
+    }
+    return { state: 'push_ready', ready: true, label: 'Push ready on this device (background delivery unverified until tested)' };
+  }
+
+  async function collectPWADiagnostics() {
+    const info = {
+      origin: location.origin,
+      secureContext: Boolean(window.isSecureContext),
+      platform: isIOS() ? 'iOS' : isAndroid() ? 'Android' : 'Desktop',
+      standalone: isStandaloneMode(),
+      swSupported: 'serviceWorker' in navigator,
+      swRegistered: false,
+      swScope: '',
+      swState: 'none',
+      manifestValid: false,
+      permission: ('Notification' in window) ? Notification.permission : 'unsupported',
+      pushManager: 'PushManager' in window,
+      localSub: false,
+      vapidMatch: false,
+      backendDevices: 0,
+      statusState: getPushStatusInfo().label
+    };
+    try {
+      const mRes = await fetch('/manifest.webmanifest');
+      if (mRes.ok) {
+        const m = await mRes.json();
+        info.manifestValid = Boolean(m?.display === 'standalone' && m?.start_url);
+      }
+    } catch (_) {}
+    try {
+      if ('serviceWorker' in navigator) {
+        const reg = state.swReg || await navigator.serviceWorker.getRegistration('/');
+        if (reg) {
+          state.swReg = reg;
+          info.swRegistered = true;
+          info.swScope = reg.scope || '';
+          info.swState = reg.active ? reg.active.state : (reg.installing ? 'installing' : 'waiting');
+          if (reg.pushManager) {
+            const sub = await reg.pushManager.getSubscription();
+            info.localSub = Boolean(sub);
+            state.hasLocalPushSub = Boolean(sub);
+            if (sub) {
+              const kr = await getJSON('/api/push/vapid-public-key').catch(() => null);
+              if (kr?.publicKey) info.vapidMatch = subscriptionMatchesVapidKey(sub, kr.publicKey);
+            }
+          }
+        }
+      }
+    } catch (_) {}
+    try {
+      const devRes = await getJSON(`/api/push/devices?session=${encodeURIComponent(followSession())}`).catch(() => null);
+      if (devRes && Array.isArray(devRes.devices)) info.backendDevices = devRes.devices.length;
+    } catch (_) {}
+    return info;
+  }
+
   function renderTopicPriorityPanel() {
-    const permission = ('Notification' in window) ? Notification.permission : 'unsupported';
-    const iosNeedsInstall = isIOS() && !isStandaloneMode();
-    const statusText = iosNeedsInstall
-      ? 'Add to Home Screen on iOS to unlock lock-screen alerts'
-      : permission === 'granted' && state.pushSubscribed
-        ? 'Priority alerts active for tracked topics'
-        : permission === 'denied'
-          ? 'Notifications blocked in browser settings'
-          : 'Tap a topic or enable alerts for instant breaking news';
+    const pushInfo = getPushStatusInfo();
+    const statusText = pushInfo.label;
 
     const chips = TRACKABLE_TOPICS.map(topic => {
       const active = state.trackedTopics.includes(topic);
       return `<button type="button" class="topic-chip ${active ? 'active' : ''}" data-track-topic="${esc(topic)}" aria-pressed="${active ? 'true' : 'false'}"><span>${esc(topic)}</span><i>${active ? '✓' : '+'}</i></button>`;
     }).join('');
 
-    const actionBtn = permission === 'granted' && state.pushSubscribed
+    const actionBtn = pushInfo.ready
       ? `<button type="button" class="priority-alert-btn secondary" data-test-push="1">Test Alert</button>`
       : `<button type="button" class="priority-alert-btn" data-enable-push="1">Enable Priority Alerts</button>`;
     const prefsBtn = `<button type="button" class="priority-alert-btn secondary" data-open-notif-settings="1">Alert Settings</button>`;
@@ -3352,6 +3434,7 @@
               }
             } catch (_) {}
           }
+          state.hasLocalPushSub = Boolean(sub);
           if (sub) {
             state.pushSubscribed = true;
             syncPushSubscriptionWithServer(sub);
@@ -3664,7 +3747,29 @@
       <div class="notif-settings-kicker">TRACKED TOPICS &amp; ALERT TYPES (${state.trackedTopics.length} ACTIVE)</div>
       <div class="notif-topic-pref-list">${topicRows}</div>
       ${!isStandaloneMode() ? '<button type="button" id="settingsInstallBtn" class="priority-alert-btn" style="width:100%;margin-top:4px;">Install Aetheria</button>' : ''}
+      <div style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px;">
+        <button type="button" id="runPushDiagBtn" class="market-mini-btn" style="width:100%;">Run Device Push &amp; Install Diagnostics</button>
+        <pre id="pushDiagOutput" hidden style="margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--bg);border:1px solid var(--line);font-size:10.5px;white-space:pre-wrap;color:var(--ink-muted);"></pre>
+      </div>
     </div>`;
+    host.querySelector('#runPushDiagBtn')?.addEventListener('click', async () => {
+      const out = host.querySelector('#pushDiagOutput');
+      if (!out) return;
+      out.hidden = false;
+      out.textContent = 'Running diagnostics…';
+      const d = await collectPWADiagnostics();
+      out.textContent = [
+        `Status: ${d.statusState}`,
+        `Origin: ${d.origin} (Secure: ${d.secureContext})`,
+        `Platform: ${d.platform} | Standalone PWA: ${d.standalone}`,
+        `Manifest Valid: ${d.manifestValid}`,
+        `Service Worker: ${d.swRegistered ? `${d.swState} (${d.swScope})` : 'not registered'}`,
+        `Permission: ${d.permission} | PushManager: ${d.pushManager}`,
+        `Local Subscription: ${d.localSub} | VAPID Match: ${d.vapidMatch}`,
+        `Backend Registered Devices (this session): ${d.backendDevices}`,
+        isIOS() && !d.standalone ? 'iPhone Setup: Safari → https://aetheria-v26.onrender.com/ → Share → Add to Home Screen → Launch icon → Enable Push' : ''
+      ].filter(Boolean).join('\n');
+    });
     host.querySelector('#settingsInstallBtn')?.addEventListener('click', () => {
       if (state.deferredInstallPrompt) {
         state.deferredInstallPrompt.prompt();
@@ -3813,17 +3918,11 @@
     });
     const readSet = getReadNotifIds();
     if (pushBar) {
-      const perm = ('Notification' in window) ? Notification.permission : 'unsupported';
-      const status = !window.isSecureContext
-        ? 'Local HTTP — use Tailscale HTTPS or production URL'
-        : perm === 'granted' && state.pushSubscribed
-          ? 'Lock-screen push active'
-          : isIOS() && !isStandaloneMode()
-            ? 'Add to Home Screen for iOS push'
-            : 'Enable lock-screen topic alerts';
+      const pushInfo = getPushStatusInfo();
+      const status = pushInfo.label;
       const btn = !window.isSecureContext
         ? ''
-        : perm === 'granted' && state.pushSubscribed
+        : pushInfo.ready
           ? '<button type="button" class="market-mini-btn" id="drawerTestPush">Test</button>'
           : '<button type="button" class="market-mini-btn" id="drawerEnablePush">Enable Push</button>';
       pushBar.innerHTML = `<span>${esc(status)}</span>${btn}`;

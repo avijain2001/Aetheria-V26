@@ -405,3 +405,14 @@ def test_sw_pushsubscriptionchange_and_clean_options():
     sw_text = (ROOT / "web" / "sw.js").read_text(encoding="utf-8")
     assert "pushsubscriptionchange" in sw_text
     assert "image: payload.image || undefined" not in sw_text
+
+
+def test_truthful_push_status_and_diagnostics():
+    app_js = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+    assert "Lock-screen push active" not in app_js
+    assert "Priority alerts active for tracked topics" not in app_js
+    assert "function getPushStatusInfo()" in app_js
+    assert "async function collectPWADiagnostics()" in app_js
+    server_py = (ROOT / "server.py").read_text(encoding="utf-8")
+    assert "LAST_OUTBOX_DISPATCH" in server_py
+    assert "aetheria-push-outbox" in server_py

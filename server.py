@@ -3833,9 +3833,10 @@ ENGINE_ERROR_AT = 0.0
 ENGINE_ERROR_LOCK = threading.Lock()
 LAST_CONSOLIDATION = 0.0
 LAST_WORKER_HEARTBEAT = 0.0
+LAST_OUTBOX_DISPATCH = 0.0
 
 def maintenance_loop():
-    global LAST_LEARNING, ENGINE_ERROR, ENGINE_ERROR_AT, LAST_CONSOLIDATION, LAST_WORKER_HEARTBEAT
+    global LAST_LEARNING, ENGINE_ERROR, ENGINE_ERROR_AT, LAST_CONSOLIDATION, LAST_WORKER_HEARTBEAT, LAST_OUTBOX_DISPATCH
     first=True; last_snapshot=now()
     while not STOP.is_set():
         LAST_WORKER_HEARTBEAT = now()
@@ -3843,6 +3844,8 @@ def maintenance_loop():
             submitted=schedule_due_sources()
             if FEED_INVALIDATED.is_set() and now()-last_snapshot>=SNAPSHOT_SECONDS:
                 rebuild_snapshot(); last_snapshot=now()
+            if now()-LAST_OUTBOX_DISPATCH>=20.0:
+                LAST_OUTBOX_DISPATCH=now(); threading.Thread(target=push_service.process_push_outbox,args=(db,DB_LOCK,20),daemon=True,name="aetheria-push-outbox").start()
             if first or now()-LAST_LEARNING>=LEARNING_SECONDS:
                 LAST_LEARNING=now(); threading.Thread(target=calibrate_learning,daemon=True,name="aetheria-learning").start()
             if first or now()-LAST_CONSOLIDATION>=900:
