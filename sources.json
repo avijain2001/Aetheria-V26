@@ -687,8 +687,8 @@
     "topic": "Sports",
     "url": "https://sports.yahoo.com/rss/",
     "tier": "publisher",
-    "interval_sec": 120,
-    "max_items": 150
+    "interval_sec": 300,
+    "max_items": 35
   },
   {
     "name": "Formula 1",
@@ -2192,5 +2192,89 @@
     "max_items": 60,
     "country": "IN",
     "language": "hi"
+  },
+  {
+    "name": "ESPNcricinfo India",
+    "provider": "ESPNcricinfo",
+    "topic": "Sports",
+    "url": "https://www.espncricinfo.com/rss/content/story/feeds/6.xml",
+    "tier": "publisher",
+    "interval_sec": 120,
+    "max_items": 100,
+    "language": "en",
+    "region": "IN",
+    "country": "IN"
+  },
+  {
+    "name": "The Hindu Sport",
+    "provider": "The Hindu",
+    "topic": "Sports",
+    "url": "https://www.thehindu.com/sport/feeder/default.rss",
+    "tier": "publisher",
+    "interval_sec": 180,
+    "max_items": 60,
+    "language": "en",
+    "region": "IN",
+    "country": "IN"
+  },
+  {
+    "name": "The Hindu Cricket",
+    "provider": "The Hindu",
+    "topic": "Sports",
+    "url": "https://www.thehindu.com/sport/cricket/feeder/default.rss",
+    "tier": "publisher",
+    "interval_sec": 180,
+    "max_items": 60,
+    "language": "en",
+    "region": "IN",
+    "country": "IN"
+  },
+  {
+    "name": "Indian Express Sports",
+    "provider": "Indian Express",
+    "topic": "Sports",
+    "url": "https://indianexpress.com/section/sports/feed/",
+    "tier": "publisher",
+    "interval_sec": 180,
+    "max_items": 100,
+    "language": "en",
+    "region": "IN",
+    "country": "IN"
+  },
+  {
+    "name": "Times of India Cricket",
+    "provider": "Times of India",
+    "topic": "Sports",
+    "url": "https://timesofindia.indiatimes.com/rssfeeds/54829575.cms",
+    "tier": "publisher",
+    "interval_sec": 180,
+    "max_items": 50,
+    "language": "en",
+    "region": "IN",
+    "country": "IN"
+  },
+  {
+    "name": "Sportstar Cricket",
+    "provider": "Sportstar",
+    "topic": "Sports",
+    "url": "https://sportstar.thehindu.com/cricket/feeder/default.rss",
+    "tier": "publisher",
+    "interval_sec": 180,
+    "max_items": 50,
+    "language": "en",
+    "region": "IN",
+    "country": "IN"
+  },
+  {
+    "name": "Hindustan Times Sports",
+    "provider": "Hindustan Times",
+    "topic": "Sports",
+    "url": "https://www.hindustantimes.com/feeds/rss/sports/rssfeed.xml",
+    "tier": "publisher",
+    "interval_sec": 180,
+    "max_items": 60,
+    "language": "en",
+    "region": "IN",
+    "country": "IN"
   }
 ]

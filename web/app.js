@@ -5,12 +5,16 @@
 (() => {
   'use strict';
 
-  const ROUTES = ['Home', 'Latest', 'India', 'World', 'Business', 'Markets', 'Sports', 'Technology', 'Legal', 'Geopolitical', 'Entertainment', 'Follow-up', 'Upcoming Events', 'Aetheria Read', 'Search'];
+  const ROUTES = ['Home', 'Latest', 'India', 'World', 'Markets', 'Business', 'Sports', 'Technology', 'Legal', 'Geopolitical', 'Entertainment', 'Follow-up', 'Upcoming Events', 'Aetheria Read', 'Search'];
   const TOPIC_MAP = { Market: 'Markets', Markets: 'Markets', Geopolitical: 'Geopolitics' };
+  const TRACKABLE_TOPICS = ['India', 'World', 'Markets', 'Business', 'Technology', 'Sports', 'Elections', 'Legal', 'Geopolitics', 'Entertainment'];
   const state = {
     route: 'Home', bootstrap: null, articles: [], stackIndex: 0, stackPaused: false,
     stackTimer: null, refreshTimer: null, followUp: null, searchQuery: '', searchSuggestTimer: null,
-    requestSeq: 0, storyRequestSeq: 0, storyOpener: null, telemetrySeen: new Set(), telemetryObserver: null
+    requestSeq: 0, storyRequestSeq: 0, storyOpener: null, telemetrySeen: new Set(), telemetryObserver: null,
+    swReg: null, deferredInstallPrompt: null, trackedTopics: [], pushSubscribed: false,
+    notifView: 'feed', notifFilter: 'all',
+    pendingBootstrapRender: false, pendingArticles: null, pendingEventDeepLink: ''
   };
 
   const $ = id => document.getElementById(id);
@@ -46,13 +50,27 @@
     const date = new Date(value * 1000);
     return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString([], { day: '2-digit', month: 'short', year: 'numeric' });
   }
+  function freshnessLabel(publishedTs, observedTs) {
+    if (!publishedTs) return 'Observed';
+    const nowSec = Math.floor(Date.now() / 1000);
+    const age = Math.max(0, nowSec - publishedTs);
+    if (observedTs && observedTs > publishedTs + 900 && age > 900) return 'Updated';
+    if (age < 900) return 'Just Published';
+    const pubDate = new Date(publishedTs * 1000);
+    const nowDate = new Date(nowSec * 1000);
+    if (pubDate.toDateString() === nowDate.toDateString()) return 'Earlier Today';
+    const yest = new Date((nowSec - 86400) * 1000);
+    if (pubDate.toDateString() === yest.toDateString()) return 'Yesterday';
+    return age >= 172800 ? 'Archived' : 'Earlier';
+  }
   function clockMarkup(published, observed, className = 'latest-time') {
     const publishedTs = Number(published) || 0, observedTs = Number(observed) || 0;
     const timestamp = publishedTs || observedTs;
     if (!timestamp) return `<time class="${className}" aria-label="Publication time unavailable">—</time>`;
     const observedOnly = !publishedTs, label = observedOnly ? 'Observed' : 'Published';
     const dateTime = formatPublished(timestamp);
-    return `<time class="${className}${observedOnly ? ' observed' : ''}" aria-label="${label} ${esc(dateTime)}" title="${label} ${esc(dateTime)}"><span>${esc(formatTime(timestamp))}</span><small>${esc(formatDate(timestamp))}</small>${observedOnly ? '<em>Observed</em>' : ''}</time>`;
+    const tag = freshnessLabel(publishedTs, observedTs);
+    return `<time class="${className}${observedOnly ? ' observed' : ''}" aria-label="${label} ${esc(dateTime)}" title="${label} ${esc(dateTime)}"><span>${esc(formatTime(timestamp))}</span><small>${esc(formatDate(timestamp))}</small><em>${esc(tag)}</em></time>`;
   }
   function formatAge(ts) {
     const value = Number(ts);
@@ -161,22 +179,54 @@
     </span>`;
   }
 
-  let actionNoticeTimer = null;
-  function announceAction(message, type = 'info') {
-    let notice = $('actionNotice');
-    if (!notice) {
-      notice = document.createElement('div');
-      notice.id = 'actionNotice';
-      notice.className = 'action-notice';
-      notice.setAttribute('role', 'status');
-      notice.setAttribute('aria-live', 'polite');
-      document.body.append(notice);
+  function pushIntelligenceToast({ kind = 'info', kicker = '', title = '', body = '', eventId = '', ttl = 4500 } = {}) {
+    const stack = $('toastStack') || (() => {
+      const el = document.createElement('div');
+      el.id = 'toastStack';
+      el.className = 'aetheria-toast-stack';
+      el.setAttribute('aria-live', 'polite');
+      document.body.append(el);
+      return el;
+    })();
+    while (stack.children.length >= 3) {
+      stack.firstElementChild?.remove();
     }
-    const icon = type === 'error' ? '✕' : '✓';
-    notice.innerHTML = `<span class="action-notice-icon">${icon}</span><span class="action-notice-msg">${esc(message)}</span>`;
-    notice.classList.add('visible');
-    if (actionNoticeTimer) clearTimeout(actionNoticeTimer);
-    actionNoticeTimer = setTimeout(() => notice.classList.remove('visible'), 3000);
+    const toast = document.createElement('article');
+    toast.className = `aetheria-toast${kind === 'error' ? ' is-error' : kind === 'breaking' ? ' is-breaking' : ''}`;
+    toast.style.setProperty('--toast-ttl', `${ttl}ms`);
+    toast.setAttribute('role', 'status');
+    const icon = kind === 'error' ? '✕' : kind === 'breaking' ? '✦' : '✓';
+    const label = kicker || (kind === 'error' ? 'ALERT' : kind === 'breaking' ? 'LIVE INTELLIGENCE' : 'AETHERIA');
+    const rawBody = String(body || '').trim();
+    const shortBody = rawBody.length > 135 ? `${rawBody.slice(0, 132).trimEnd()}…` : rawBody;
+    toast.innerHTML = `
+      <div class="aetheria-toast-head">
+        <span class="aetheria-toast-kicker"><span>${icon}</span><span>${esc(label)}</span></span>
+        <button type="button" class="aetheria-toast-close" aria-label="Dismiss notification">×</button>
+      </div>
+      ${title ? `<div class="aetheria-toast-title">${esc(title)}</div>` : ''}
+      ${shortBody ? `<div class="aetheria-toast-body">${esc(shortBody)}</div>` : ''}
+      ${eventId ? `<div class="aetheria-toast-actions"><button type="button" class="aetheria-toast-btn" data-toast-open="${esc(eventId)}">Read Story →</button></div>` : ''}
+      <div class="aetheria-toast-progress"></div>`;
+    let timer = setTimeout(() => toast.remove(), ttl);
+    toast.addEventListener('mouseenter', () => { if (timer) { clearTimeout(timer); timer = null; } });
+    toast.addEventListener('mouseleave', () => { if (!timer) timer = setTimeout(() => toast.remove(), 2000); });
+    toast.querySelector('.aetheria-toast-close')?.addEventListener('click', () => { if (timer) clearTimeout(timer); toast.remove(); });
+    toast.querySelector('[data-toast-open]')?.addEventListener('click', () => {
+      if (timer) clearTimeout(timer);
+      toast.remove();
+      openStory(eventId);
+    });
+    stack.append(toast);
+  }
+
+  function announceAction(message, type = 'info') {
+    pushIntelligenceToast({
+      kind: type === 'error' ? 'error' : 'info',
+      kicker: type === 'error' ? 'ACTION NOTICE' : 'AETHERIA',
+      body: message,
+      ttl: type === 'error' ? 4800 : 3200
+    });
   }
   function recordTelemetry(eventId, action) {
     if (!eventId || !action) return;
@@ -218,8 +268,19 @@
     $('appearanceBackdrop')?.setAttribute('aria-hidden', 'false');
   }
 
+  function closeNotifDrawer() {
+    const d = $('notifDrawer');
+    if (d) { d.classList.remove('open'); d.setAttribute('aria-hidden', 'true'); }
+    $('notifBtn')?.setAttribute('aria-expanded', 'false');
+    if (!$('appearancePanel')?.classList.contains('open')) {
+      $('appearanceBackdrop')?.classList.remove('open');
+      $('appearanceBackdrop')?.setAttribute('aria-hidden', 'true');
+    }
+  }
+
   function closeAllPopups(except = '') {
     if (except !== 'appearance') closeAppearance();
+    if (except !== 'notif') closeNotifDrawer();
     if (except !== 'search') closeSearchDock();
     if (except !== 'categories') closeCategoryPanels();
     if (except !== 'storyModal' && storyModalOpen()) closeStory();
@@ -259,6 +320,146 @@
       const active = route === state.route || (state.route === 'Home' && route === 'Home') || (state.route === 'Markets' && route === 'Markets');
       b.classList.toggle('active', active);
     });
+  }
+
+  const AUDIO_SVG_LISTEN = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+  const AUDIO_SVG_PAUSE = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>';
+  const AUDIO_SVG_PLAY = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
+  const AUDIO_SVG_STOP = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>';
+  const audioState = { text: '', title: '', rate: 1, paused: false, timer: null, progress: 0 };
+
+  function stopSpeech() {
+    try {
+      if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    } catch (_) {}
+    if (audioState.timer) { clearInterval(audioState.timer); audioState.timer = null; }
+    audioState.paused = false;
+    audioState.progress = 0;
+    const bar = $('aetheriaAudioBar');
+    if (bar) bar.hidden = true;
+    document.querySelectorAll('.read-audio-btn.playing').forEach(b => {
+      b.classList.remove('playing');
+      b.innerHTML = `${AUDIO_SVG_LISTEN}<span>${esc(b.dataset.idleLabel || 'Listen')}</span>`;
+    });
+  }
+
+  function updateAudioBarUI() {
+    const bar = $('aetheriaAudioBar');
+    if (!bar) return;
+    const pauseBtn = $('audioBarPauseBtn');
+    const speedBtn = $('audioBarSpeedBtn');
+    const fill = $('audioBarFill');
+    if (pauseBtn) pauseBtn.innerHTML = audioState.paused ? `${AUDIO_SVG_PLAY}<span>Resume</span>` : `${AUDIO_SVG_PAUSE}<span>Pause</span>`;
+    if (speedBtn) speedBtn.textContent = `${audioState.rate}x`;
+    if (fill) fill.style.width = `${Math.min(100, Math.round(audioState.progress))}%`;
+  }
+
+  function ensureAudioBar() {
+    let bar = $('aetheriaAudioBar');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.className = 'audio-player-bar';
+      bar.id = 'aetheriaAudioBar';
+      bar.hidden = true;
+      bar.setAttribute('role', 'region');
+      bar.setAttribute('aria-label', 'Audio player');
+      bar.innerHTML = `<div class="audio-player-row"><span class="audio-player-title" id="audioBarTitle">Listening</span><div class="audio-player-controls"><button type="button" class="market-mini-btn" id="audioBarPauseBtn">${AUDIO_SVG_PAUSE}<span>Pause</span></button><button type="button" class="market-mini-btn" id="audioBarSpeedBtn">1x</button><button type="button" class="market-mini-btn" id="audioBarStopBtn">${AUDIO_SVG_STOP}<span>Stop</span></button></div></div><div class="audio-player-progress"><div id="audioBarFill"></div></div>`;
+      document.body.appendChild(bar);
+    }
+    const stopBtnEl = $('audioBarStopBtn');
+    if (stopBtnEl && !stopBtnEl.querySelector('svg')) stopBtnEl.innerHTML = `${AUDIO_SVG_STOP}<span>Stop</span>`;
+    if (!bar.dataset.boundAudio) {
+      bar.dataset.boundAudio = '1';
+      $('audioBarPauseBtn')?.addEventListener('click', () => {
+        try {
+          if ('speechSynthesis' in window) {
+            if (audioState.paused) window.speechSynthesis.resume();
+            else window.speechSynthesis.pause();
+          }
+        } catch (_) {}
+        audioState.paused = !audioState.paused;
+        updateAudioBarUI();
+      });
+      $('audioBarStopBtn')?.addEventListener('click', stopSpeech);
+      $('audioBarSpeedBtn')?.addEventListener('click', () => {
+        const speeds = [0.85, 1, 1.25, 1.5];
+        const next = speeds[(speeds.indexOf(audioState.rate) + 1) % speeds.length];
+        audioState.rate = next;
+        updateAudioBarUI();
+        if (audioState.text && !audioState.paused) {
+          const t = audioState.text;
+          const title = audioState.title;
+          stopSpeech();
+          toggleSpeech(t, null, title, 'Listen');
+        }
+      });
+    }
+    return bar;
+  }
+
+  function toggleSpeech(text, btn, title = 'Aetheria Audio', idleLabel = 'Listen') {
+    const wasPlaying = btn?.classList.contains('playing');
+    stopSpeech();
+    if (wasPlaying || !text) return;
+    const clean = String(text).slice(0, 1600);
+    const rate = audioState.rate || 1;
+    audioState.text = clean;
+    audioState.title = title;
+    audioState.paused = false;
+    audioState.progress = 5;
+    const bar = ensureAudioBar();
+    bar.hidden = false;
+    const tEl = $('audioBarTitle');
+    if (tEl) tEl.textContent = title;
+    updateAudioBarUI();
+    if (btn) {
+      btn.dataset.idleLabel = idleLabel;
+      btn.classList.add('playing');
+      btn.innerHTML = `${AUDIO_SVG_STOP}<span>Stop</span>`;
+    }
+    const estMs = Math.max(4000, (clean.split(/\s+/).length / (2.5 * rate)) * 1000);
+    const started = Date.now();
+    audioState.timer = setInterval(() => {
+      if (!audioState.paused) {
+        audioState.progress = Math.min(100, ((Date.now() - started) / estMs) * 100);
+        updateAudioBarUI();
+        if (audioState.progress >= 100) stopSpeech();
+      }
+    }, 300);
+    try {
+      if ('speechSynthesis' in window && typeof SpeechSynthesisUtterance === 'function') {
+        const utter = new SpeechSynthesisUtterance(clean);
+        utter.rate = rate;
+        utter.onend = () => {
+          if (Date.now() - started > 1500) stopSpeech();
+        };
+        utter.onerror = (ev) => {
+          if (ev?.error === 'canceled' || ev?.error === 'interrupted') return;
+        };
+        window.speechSynthesis.speak(utter);
+      }
+    } catch (_) {}
+  }
+
+  function getReadingHistory() {
+    try {
+      const arr = JSON.parse(localStorage.getItem('aetheria-reading-history') || '[]');
+      return Array.isArray(arr) ? arr : [];
+    } catch (_) { return []; }
+  }
+
+  function recordReadingHistory(ev) {
+    if (!ev?.id || !ev?.title) return;
+    try {
+      const prev = getReadingHistory().filter(x => x.id !== String(ev.id));
+      prev.unshift({
+        id: String(ev.id),
+        title: String(ev.title),
+        topic: String(ev.topic || 'World'),
+        at: Math.floor(Date.now() / 1000)
+      });
+      localStorage.setItem('aetheria-reading-history', JSON.stringify(prev.slice(0, 24)));
+    } catch (_) {}
   }
 
   function storyModalOpen() { return $('storyModal')?.classList.contains('open'); }
@@ -397,6 +598,7 @@
   async function openStory(eventId, articleId = '') {
     const targetId = eventId || articleId;
     if (!targetId) return;
+    hideNewStoriesPill();
     closeAllPopups('storyModal');
     const requestSeq = ++state.storyRequestSeq;
     if (eventId) recordTelemetry(eventId, 'open');
@@ -652,6 +854,7 @@
                 ${(e.india_relevance >= 0.4 || e._india_relevance >= 0.4) ? '<span class="read-india-badge">INDIA DESK</span>' : ''}
               </div>
               <div class="read-header-actions">
+                <button type="button" class="read-audio-btn" id="storyAudioBtn">${AUDIO_SVG_LISTEN}<span>Listen</span></button>
                 <button type="button" class="read-follow-btn ${isFollowing ? 'following' : ''}" data-follow-event="${esc(eid)}" aria-label="${esc(followAria)}" title="${esc(followAria)}">
                   <span class="read-follow-icon">${isFollowing ? '✓' : '+'}</span>
                   <span class="read-follow-label">${esc(followLabel)}</span>
@@ -663,6 +866,7 @@
             <div class="read-executive-digest">
               <div class="read-digest-tag">✦ EXECUTIVE NEWS DIGEST</div>
               <p class="read-digest-text" ${langAttr(e, digestText)}>${esc(digestText)}</p>
+              ${whyItMatters && whyItMatters !== digestText ? `<p class="read-digest-text" style="margin-top:8px;opacity:.9"><strong>Why it matters:</strong> ${esc(whyItMatters)}</p>` : ''}
             </div>
 
             <div class="read-bylines">
@@ -677,20 +881,39 @@
           </div>
 
           <section class="read-section read-explained-section" aria-labelledby="readExplainedHead">
-            <h3 id="readExplainedHead" class="read-section-title">✦ THE STORY EXPLAINED</h3>
+            <h3 id="readExplainedHead" class="read-section-title">✦ WHAT HAPPENED · ${esc((e.topic || '').toLowerCase() === 'sports' ? 'MATCH CONTEXT & FACTS' : ['business', 'markets'].includes((e.topic || '').toLowerCase()) ? 'FINANCIAL & INDUSTRY FACTS' : (e.topic || '').toLowerCase() === 'technology' ? 'TECHNICAL SIGNIFICANCE & FACTS' : ['geopolitics', 'world'].includes((e.topic || '').toLowerCase()) ? 'DIPLOMATIC & REGIONAL FACTS' : 'TIMELINE & FACTS')}</h3>
+            <div class="read-5w-grid">
+              <div class="read-5w-item"><small>WHEN</small><span>${esc(publishedText.replace(/^Published\s+/i, ''))}</span></div>
+              <div class="read-5w-item"><small>WHERE / TOPIC</small><span>${esc(e.region || e.country || e.topic || 'Global')}</span></div>
+              <div class="read-5w-item"><small>WHO / ENTITIES</small><span>${esc((ai.key_actors || []).slice(0, 3).join(', ') || sourceNamesList)}</span></div>
+              <div class="read-5w-item"><small>WHAT CHANGED</small><span>${esc(e.what_changed || updatedText || 'Initial multi-source reporting')}</span></div>
+            </div>
             <div class="read-explained-grid">
               <div class="read-explained-card">
-                <div class="read-card-header"><span class="read-card-tag">WHAT HAPPENED</span></div>
+                <div class="read-card-header"><span class="read-card-tag">CHRONOLOGY &amp; DETAILS</span></div>
                 <div class="read-card-body">${formatExplainedContent(whatHappened)}</div>
-              </div>
-              <div class="read-explained-card">
-                <div class="read-card-header"><span class="read-card-tag">WHY IT MATTERS</span></div>
-                <div class="read-card-body">${formatExplainedContent(whyItMatters)}</div>
               </div>
               <div class="read-explained-card">
                 <div class="read-card-header"><span class="read-card-tag">WHAT REMAINS UNCERTAIN</span></div>
                 <div class="read-card-body">${formatExplainedContent(whatRemainsUncertain)}</div>
               </div>
+            </div>
+            <div class="read-assistant-box" id="storyAssistantBox">
+              <div class="notif-briefing-head">
+                <strong>✦ ASK AETHERIA ABOUT THIS STORY</strong>
+                <small style="color:var(--ink-muted)">Grounded in ${sources.length || 1} verified source(s)</small>
+              </div>
+              <div class="read-assistant-chips">
+                <button type="button" class="notif-tab" data-story-ask="30s summary">30s Summary</button>
+                <button type="button" class="notif-tab" data-story-ask="What changed since the last update?">What changed?</button>
+                <button type="button" class="notif-tab" data-story-ask="What are the different perspectives or uncertainties?">Perspectives &amp; gaps</button>
+                <button type="button" class="notif-tab" data-story-ask="What are the potential future implications?">Future outlook</button>
+              </div>
+              <form class="read-assistant-form" id="storyAssistantForm">
+                <input type="text" id="storyAssistantInput" placeholder="Ask a question about this event…" aria-label="Ask Aetheria about this story">
+                <button type="submit" class="market-mini-btn">Ask</button>
+              </form>
+              <div class="read-assistant-answer" id="storyAssistantAnswer" hidden></div>
             </div>
           </section>
 
@@ -746,6 +969,13 @@
               </div>
             </div>
 
+            ${(ai.key_facts?.length || ai.cross_desk_consensus || ai.key_actors?.length) ? `
+            <div class="read-ai-deep-grid">
+              ${ai.cross_desk_consensus ? `<div class="read-ai-box"><strong>CROSS-DESK CONSENSUS</strong><p>${esc(ai.cross_desk_consensus)}</p></div>` : ''}
+              ${ai.key_facts?.length ? `<div class="read-ai-box"><strong>EXTRACTED KEY SIGNALS</strong><ul>${ai.key_facts.map(kf => `<li>${esc(kf.fact)}${kf.source ? ` <small>— ${esc(kf.source)}</small>` : ''}</li>`).join('')}</ul></div>` : ''}
+              ${ai.key_actors?.length ? `<div class="read-ai-actors"><strong>KEY ENTITIES</strong><div>${ai.key_actors.map(act => `<button type="button" class="read-actor-chip" data-actor-search="${esc(act)}">${esc(act)}</button>`).join('')}</div></div>` : ''}
+            </div>` : ''}
+
             <p class="read-impact-note">${esc(impactLimitation)}</p>
           </section>
 
@@ -782,7 +1012,53 @@
         `;
       }
 
-      if (e.id || targetId) modal.dataset.eventId = e.id || targetId;
+      if (e.id || targetId) {
+        modal.dataset.eventId = e.id || targetId;
+        recordReadingHistory({ id: e.id || targetId, title: e.title, topic: e.topic });
+        const rs = getReadNotifIds();
+        rs.add(String(e.id || targetId));
+        saveReadNotifIds(rs);
+        markNotifReadVersion(e.id || targetId, Number(e.latest_published || e.last_seen || 0));
+      }
+      $('storyAudioBtn')?.addEventListener('click', (ev) => {
+        const audioScript = `${e.title || ''}. ${digestText || ''}. ${whatHappened || ''}`;
+        toggleSpeech(audioScript, ev.currentTarget, e.title || 'Story Audio', 'Listen');
+      });
+      const answerStoryQ = (qRaw) => {
+        const q = String(qRaw || '').trim();
+        const ansBox = $('storyAssistantAnswer');
+        if (!q || !ansBox) return;
+        const ql = q.toLowerCase();
+        const lines = [];
+        if (ql.includes('30s') || ql.includes('summary') || ql.includes('brief')) {
+          lines.push(`<strong>30-Second Brief:</strong> ${esc(digestText)}`);
+        } else if (ql.includes('change') || ql.includes('latest') || ql.includes('update')) {
+          lines.push(`<strong>Latest Update:</strong> ${esc(e.what_changed || updatedText || whatHappened)}`);
+        } else if (ql.includes('perspective') || ql.includes('uncertain') || ql.includes('conflict') || ql.includes('gap')) {
+          lines.push(`<strong>Uncertainties &amp; Perspectives:</strong> ${esc(whatRemainsUncertain || ai.cross_desk_consensus || 'Cross-desk reporting is ongoing; verify original sources below.')}`);
+        } else if (ql.includes('future') || ql.includes('outlook') || ql.includes('implication') || ql.includes('why')) {
+          lines.push(`<strong>Analysis &amp; Outlook (Not Confirmed Fact):</strong> ${esc(whyItMatters)}`);
+        } else {
+          const facts = Array.isArray(ai.key_facts) ? ai.key_facts.filter(kf => String(kf.fact || '').toLowerCase().split(/\s+/).some(w => w.length > 3 && ql.includes(w))) : [];
+          lines.push(`<strong>Verified Context:</strong> ${esc(facts[0]?.fact || digestText || whatHappened)}`);
+          if (whyItMatters) lines.push(`<br><strong>Why it matters:</strong> ${esc(whyItMatters)}`);
+        }
+        lines.push(`<div style="margin-top:6px;font-size:11px;color:var(--ink-muted)">Sources: ${esc(sourceNamesList)}</div>`);
+        ansBox.innerHTML = lines.join('');
+        ansBox.hidden = false;
+      };
+      content?.querySelectorAll('[data-story-ask]').forEach(b => b.addEventListener('click', () => answerStoryQ(b.dataset.storyAsk)));
+      $('storyAssistantForm')?.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        answerStoryQ($('storyAssistantInput')?.value);
+      });
+      content?.querySelectorAll('[data-actor-search]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.searchQuery = btn.dataset.actorSearch || '';
+          closeStory();
+          navigate('Search');
+        });
+      });
       wireDynamicInteractions();
     } catch {
       if (requestSeq !== state.storyRequestSeq || !modal.classList.contains('open')) return;
@@ -865,23 +1141,29 @@
     const displayList = items.length < 16 ? [...items, ...items, ...items] : [...items, ...items];
     host.innerHTML = displayList.map(x => {
       const price = Number(x.price);
-      const changeNum = x.change_num != null ? Number(x.change_num) : null;
-      const pct = x.change != null ? Number(x.change) * 100 : null;
+      const decimals = Number.isFinite(price) && price > 0 && price < 10 ? 4 : 2;
+      const rawChangeNum = x.change_num != null ? Number(x.change_num) : null;
+      const rawPct = x.change != null ? Number(x.change) * 100 : null;
+      const changeNum = rawChangeNum != null && Math.abs(rawChangeNum) < (decimals === 4 ? 0.00005 : 0.005) ? 0 : rawChangeNum;
+      const pct = rawPct != null && Math.abs(rawPct) < 0.005 ? 0 : rawPct;
       const movement = Number.isFinite(changeNum) ? changeNum : Number.isFinite(pct) ? pct : null;
       const cls = movement == null || !Number.isFinite(movement) ? 'flat' : movement > 0 ? 'up' : movement < 0 ? 'down' : 'flat';
       const sign = movement > 0 ? '+' : '';
-      const value = Number.isFinite(price) ? price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—';
-      const abs = changeNum != null && Number.isFinite(changeNum) ? `${sign}${changeNum.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '';
+      const value = Number.isFinite(price) ? price.toLocaleString(undefined, { minimumFractionDigits: decimals, maximumFractionDigits: decimals }) : '—';
+      const abs = changeNum != null && Number.isFinite(changeNum) ? `${sign}${changeNum.toLocaleString(undefined, { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}` : '';
       const ptxt = pct != null && Number.isFinite(pct) ? `${sign}${pct.toFixed(2)}%` : '';
       const direction = cls === 'up' ? 'Rising' : cls === 'down' ? 'Falling' : movement == null || !Number.isFinite(movement) ? 'Change unavailable' : 'Unchanged';
       const change = abs || ptxt ? `<span class="change-value">${esc(abs || '—')}</span>${ptxt ? `<span class="change-pct">${esc(ptxt)}</span>` : ''}<span class="market-arrow" aria-hidden="true">${cls === 'down' ? '▼' : cls === 'up' ? '▲' : '='}</span>` : '<span class="change-value">—</span>';
       const stateStr = String(x.market_state || '').toUpperCase();
-      const isOpen = x.is_open === true || stateStr === 'REGULAR';
-      const isClosed = x.is_open === false || (stateStr && stateStr !== 'REGULAR');
+      const isRef = x.quote_type === 'reference';
+      const isOpen = !isRef && (x.is_open === true || stateStr === 'REGULAR');
+      const isClosed = !isRef && !isOpen;
       const hasSpark = Array.isArray(x.sparkline) && x.sparkline.length >= 2;
-      const topBadge = isOpen
-        ? (hasSpark ? renderSparkline(x.sparkline, cls) : '<span class="market-status-tag live">LIVE</span>')
-        : '<span class="market-status-tag closed">CLOSED</span>';
+      const topBadge = isRef
+        ? '<span class="market-status-tag closed">REF</span>'
+        : isOpen
+          ? (hasSpark ? renderSparkline(x.sparkline, cls) : '<span class="market-status-tag live">OPEN</span>')
+          : '<span class="market-status-tag closed">CLOSED</span>';
       return `<div class="market-item" data-route="Markets" tabindex="0" role="link" aria-label="${esc(x.label || x.symbol || 'Market')}: ${esc(value)} ${esc(direction)}${isClosed ? ' (Market Closed)' : ''}"><div class="market-row-top"><span class="market-name">${esc(x.label || x.symbol || x.group || 'MARKET')}</span>${topBadge}</div><div class="market-row-bottom"><span class="market-value">${esc(value)}</span><span class="market-change ${cls}" role="img" aria-label="${esc(direction)}${abs ? `, ${esc(abs)}` : ''}${ptxt ? `, ${esc(ptxt)}` : ''}">${change}</span></div></div>`;
     }).join('');
   }
@@ -1008,7 +1290,7 @@
     const impact = h.impact || [];
     const future = h.upcoming_events || state.bootstrap?.future || [];
     const read = h.read_next || [];
-    const latest = state.articles.length ? state.articles.slice(0, 4) : (state.bootstrap?.latest || []).slice(0, 4);
+    const latest = (state.bootstrap?.latest?.length ? state.bootstrap.latest : (h.latest || [])).slice(0, 4);
 
     const leadKey = h.lead ? String(h.lead.article_id || h.lead.id || sourceUrl(h.lead)) : '';
     const leadUrl = sourceUrl(h.lead);
@@ -1119,7 +1401,11 @@
   }
 
   function loadingRows(label = 'Loading...') {
-    return Array(6).fill().map(() => '<article class="latest-row loading-skeleton" aria-hidden="true"><div class="latest-time skeleton-block" style="width:40px;height:12px;"></div><div class="latest-thumb-slot empty skeleton-block" style="background:var(--surface-2)"></div><div class="latest-main"><div class="skeleton-block" style="width:30%;height:10px;margin-bottom:8px"></div><div class="skeleton-block" style="width:90%;height:16px;margin-bottom:6px"></div><div class="skeleton-block" style="width:70%;height:16px"></div></div></article>').join('');
+    return Array(6).fill().map(() => '<div class="route-skeleton-row" aria-hidden="true"><i></i><span><b></b><em></em></span></div>').join('');
+  }
+
+  function homeSkeletonMarkup() {
+    return `<section class="home" aria-busy="true" aria-label="Loading live news"><section class="hero"><div class="hero-card hero-feature" style="min-height:320px;padding:24px;display:grid;gap:14px;align-content:end"><div class="skeleton-shimmer" style="width:120px;height:14px;border-radius:6px"></div><div class="skeleton-shimmer" style="width:88%;height:28px;border-radius:8px"></div><div class="skeleton-shimmer" style="width:65%;height:18px;border-radius:6px"></div></div><aside class="hero-card developing" style="padding:18px;display:grid;gap:12px">${Array(4).fill().map(() => '<div class="skeleton-shimmer" style="width:100%;height:52px;border-radius:10px"></div>').join('')}</aside></section><section class="latest-section"><div class="latest-card">${loadingRows()}</div></section></section>`;
   }
 
   function routeDescription(route) {
@@ -1136,9 +1422,394 @@
     })[route] || 'Current Aetheria reporting.';
   }
 
+  function getMarketPrefs() {
+    try {
+      const order = JSON.parse(localStorage.getItem('aetheria-market-order') || 'null');
+      const hidden = JSON.parse(localStorage.getItem('aetheria-market-hidden') || '[]');
+      const custom = JSON.parse(localStorage.getItem('aetheria-market-custom') || '[]');
+      return {
+        order: Array.isArray(order) ? order : ['india', 'global', 'currency', 'commodities'],
+        hidden: Array.isArray(hidden) ? hidden : [],
+        custom: Array.isArray(custom) ? custom : []
+      };
+    } catch (_) {
+      return { order: ['india', 'global', 'currency', 'commodities'], hidden: [], custom: [] };
+    }
+  }
+
+  function saveMarketPrefs(prefs) {
+    try {
+      if (prefs.order) localStorage.setItem('aetheria-market-order', JSON.stringify(prefs.order));
+      if (prefs.hidden) localStorage.setItem('aetheria-market-hidden', JSON.stringify(prefs.hidden));
+      if (prefs.custom) localStorage.setItem('aetheria-market-custom', JSON.stringify(prefs.custom));
+    } catch (_) {}
+  }
+
+  function formatMarketRowHTML(x) {
+    const sym = x.symbol || x.label || '';
+    const lbl = x.label || x.symbol || '';
+    if (x.available === false || x.price == null) {
+      return `<div class="market-list-row" data-inspect-symbol="${esc(sym)}" data-inspect-label="${esc(lbl)}" tabindex="0" role="button"><div class="market-list-left"><b>${esc(lbl)}</b><small><span class="market-status-tag closed">UNAVAILABLE</span></small></div><div class="market-list-right"><span class="market-list-price">—</span><span class="market-change flat">Unavailable</span></div></div>`;
+    }
+    const price = Number(x.price);
+    const decimals = Number.isFinite(price) && price > 0 && price < 10 ? 4 : 2;
+    const rawChangeNum = x.change_num != null ? Number(x.change_num) : null;
+    const rawPct = x.change != null ? Number(x.change) * 100 : null;
+    const changeNum = rawChangeNum != null && Math.abs(rawChangeNum) < (decimals === 4 ? 0.00005 : 0.005) ? 0 : rawChangeNum;
+    const pct = rawPct != null && Math.abs(rawPct) < 0.005 ? 0 : rawPct;
+    const movement = Number.isFinite(changeNum) ? changeNum : Number.isFinite(pct) ? pct : null;
+    const cls = movement == null || !Number.isFinite(movement) ? 'flat' : movement > 0 ? 'up' : movement < 0 ? 'down' : 'flat';
+    const sign = movement > 0 ? '+' : '';
+    const value = Number.isFinite(price) ? price.toLocaleString(undefined, { minimumFractionDigits: decimals, maximumFractionDigits: decimals }) : '—';
+    const abs = changeNum != null && Number.isFinite(changeNum) ? `${sign}${changeNum.toLocaleString(undefined, { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}` : '';
+    const ptxt = pct != null && Number.isFinite(pct) ? `${sign}${pct.toFixed(2)}%` : '';
+    const isRef = x.quote_type === 'reference';
+    const isOpen = !isRef && (x.is_open === true || String(x.market_state || '').toUpperCase() === 'REGULAR');
+    const spark = Array.isArray(x.sparkline) && x.sparkline.length >= 2 ? renderSparkline(x.sparkline, cls) : '';
+    const badge = isRef
+      ? '<span class="market-status-tag closed">REF</span>'
+      : isOpen
+        ? '<span class="market-status-tag live">OPEN</span>'
+        : '<span class="market-status-tag closed">CLOSED</span>';
+    const unit = x.unit || x.currency || '';
+    const updated = x.at ? formatTime(x.at) : '';
+    const metaParts = [unit, updated].filter(Boolean).join(' · ');
+    return `<div class="market-list-row" data-inspect-symbol="${esc(sym)}" data-inspect-label="${esc(lbl)}" tabindex="0" role="button" aria-label="Inspect ${esc(lbl)} chart and details"><div class="market-list-left"><b>${esc(lbl)}</b><small>${badge}${metaParts ? `<span>${esc(metaParts)}</span>` : ''}</small></div>${spark ? `<div class="market-list-spark">${spark}</div>` : ''}<div class="market-list-right"><span class="market-list-price">${esc(value)}</span><span class="market-change ${cls}">${esc(abs || '—')}${ptxt ? ` (${esc(ptxt)})` : ''}</span></div></div>`;
+  }
+
+  function renderMarketBreadthAndConverter(rawGroups) {
+    const allItems = rawGroups.flatMap(g => g.items || []).filter(x => x.available !== false && x.price != null && x.change != null);
+    let adv = 0, dec = 0, topGain = null, topLoss = null;
+    for (const x of allItems) {
+      const pct = Number(x.change) * 100;
+      if (!Number.isFinite(pct)) continue;
+      if (pct > 0.005) adv++;
+      else if (pct < -0.005) dec++;
+      if (!topGain || pct > Number(topGain.change) * 100) topGain = x;
+      if (!topLoss || pct < Number(topLoss.change) * 100) topLoss = x;
+    }
+    const fxGroup = rawGroups.find(g => g.id === 'currency');
+    const fxRates = (fxGroup?.items || []).filter(x => x.available !== false && x.price != null && String(x.label || '').includes('/INR'));
+    const convHtml = fxRates.length ? `<div class="market-converter">
+      <input type="number" id="fxConvAmount" value="${esc(state.fxAmount || '100')}" min="0" step="any" aria-label="Currency amount" />
+      <select id="fxConvCode" aria-label="Select currency">${fxRates.map(r => `<option value="${esc(r.label)}" ${state.fxCode === r.label ? 'selected' : ''}>${esc(r.label.replace('/INR', ''))}</option>`).join('')}</select>
+      <span class="market-conv-eq" id="fxConvResult">= ₹${((Number(state.fxAmount || 100) || 0) * Number((fxRates.find(r => r.label === state.fxCode) || fxRates[0]).price)).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} INR</span>
+    </div>` : '';
+
+    return `<div class="market-intel-strip">
+      <div class="market-breadth">
+        <span class="breadth-pill"><b>${adv}</b> Up · <b>${dec}</b> Down</span>
+        ${topGain ? `<button type="button" class="breadth-mover up" data-inspect-symbol="${esc(topGain.symbol || topGain.label)}" data-inspect-label="${esc(topGain.label)}">▲ ${esc(topGain.label)} +${(Number(topGain.change) * 100).toFixed(2)}%</button>` : ''}
+        ${topLoss ? `<button type="button" class="breadth-mover down" data-inspect-symbol="${esc(topLoss.symbol || topLoss.label)}" data-inspect-label="${esc(topLoss.label)}">▼ ${esc(topLoss.label)} ${(Number(topLoss.change) * 100).toFixed(2)}%</button>` : ''}
+      </div>
+      ${convHtml}
+    </div>`;
+  }
+
+  function renderLiveMarketDashboard(market) {
+    const rawGroups = (market?.groups || []).filter(g => Array.isArray(g.items) && g.items.length);
+    if (!rawGroups.length) {
+      return '<div class="empty-state" style="margin-bottom:20px;">Market quotes are temporarily unavailable from upstream providers.</div>';
+    }
+    const prefs = getMarketPrefs();
+    const hiddenSet = new Set(prefs.hidden);
+    const expandedSet = state.marketExpanded || new Set();
+
+    const orderedGroups = [...rawGroups].sort((a, b) => {
+      const ia = prefs.order.indexOf(a.id);
+      const ib = prefs.order.indexOf(b.id);
+      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+    });
+
+    const cardsHtml = orderedGroups.map((g, idx) => {
+      const visibleItems = g.items.filter(x => !hiddenSet.has(`${g.id}:${x.label || x.symbol}`));
+      const showAll = expandedSet.has(g.id);
+      const sliced = showAll ? visibleItems : visibleItems.slice(0, 5);
+      const rows = sliced.map(formatMarketRowHTML).join('') || '<div class="market-empty-mini">All instruments hidden. Click Customize to restore.</div>';
+      const moreBtn = visibleItems.length > 5
+        ? `<button type="button" class="market-mini-btn" data-market-expand="${esc(g.id)}">${showAll ? 'Top 5' : `+${visibleItems.length - 5} more`}</button>`
+        : '';
+      return `<article class="market-group-card" data-market-group="${esc(g.id)}">
+        <div class="dev-head">
+          <div class="market-head-title"><b>${esc(g.label)}</b><span class="market-group-source">${esc(g.source || '')}</span></div>
+          <div class="market-head-tools">
+            ${moreBtn}
+            <button type="button" class="market-move-btn" data-market-move="${esc(g.id)}" data-dir="-1" ${idx === 0 ? 'disabled' : ''} aria-label="Move ${esc(g.label)} up" title="Move priority up">↑</button>
+            <button type="button" class="market-move-btn" data-market-move="${esc(g.id)}" data-dir="1" ${idx === orderedGroups.length - 1 ? 'disabled' : ''} aria-label="Move ${esc(g.label)} down" title="Move priority down">↓</button>
+          </div>
+        </div>
+        <div class="market-list-body">${rows}</div>
+      </article>`;
+    }).join('');
+
+    const customItems = Array.isArray(market?.custom_items) ? market.custom_items : [];
+    const customCard = prefs.custom.length
+      ? `<article class="market-group-card market-custom-card"><div class="dev-head"><div class="market-head-title"><b>CUSTOM WATCHLIST</b><span class="market-group-source">Yahoo Finance · User symbols</span></div><button type="button" class="market-mini-btn" data-market-clear-custom="1">Clear</button></div><div class="market-list-body">${customItems.length ? customItems.map(formatMarketRowHTML).join('') : '<div class="market-empty-mini">Fetching custom symbols…</div>'}</div></article>`
+      : '';
+
+    const customizePanel = state.marketCustomizeOpen ? `<div class="market-customize-panel" id="marketCustomizePanel">
+      <div class="market-customize-add" style="position:relative;">
+        <input type="text" id="customTickerInput" autocomplete="off" placeholder="Search any stock, index, crypto or currency (e.g. Tata, Bitcoin, Apple)…" aria-label="Search and add custom ticker symbol" />
+        <div class="search-suggestions" id="customTickerSuggestions" aria-live="polite"></div>
+        <button type="button" class="priority-alert-btn" id="addCustomTickerBtn">Add Symbol</button>
+        <button type="button" class="priority-alert-btn secondary" id="resetMarketPrefsBtn">Reset</button>
+      </div>
+      <div class="market-customize-groups">${orderedGroups.map(g => `
+        <div class="market-cust-col">
+          <strong>${esc(g.label)}</strong>
+          <div class="market-cust-chips">${g.items.map(x => {
+            const key = `${g.id}:${x.label || x.symbol}`;
+            const active = !hiddenSet.has(key);
+            return `<button type="button" class="market-cust-chip ${active ? 'active' : ''}" data-toggle-symbol="${esc(key)}">${esc(x.label || x.symbol)} <i>${active ? '✓' : '+'}</i></button>`;
+          }).join('')}</div>
+        </div>`).join('')}</div>
+    </div>` : '';
+
+    const lastUpdated = market?.at ? formatTime(market.at) : '';
+    return `<section class="market-board-wrap" aria-label="Market rates">
+      <div class="market-toolbar">
+        <div class="market-toolbar-left"><span class="live-dot"></span><b>MARKET WATCH · TOP 5</b>${lastUpdated ? `<small>Updated ${esc(lastUpdated)} · Auto-refresh 15s</small>` : ''}</div>
+        <button type="button" class="market-mini-btn" id="customizeMarketsBtn">${state.marketCustomizeOpen ? 'Done' : 'Customize / Add'}</button>
+      </div>
+      ${customizePanel}
+      ${renderMarketBreadthAndConverter(rawGroups)}
+      <div class="market-board">${cardsHtml}${customCard}</div>
+    </section>`;
+  }
+
+  function renderAreaChartSVG(points, isUp) {
+    if (!Array.isArray(points) || points.length < 2) return '<div class="empty-state">Historical chart points unavailable for this range.</div>';
+    const w = 640, h = 190, pad = 10;
+    const vals = points.map(p => Number(p.c)).filter(Number.isFinite);
+    const min = Math.min(...vals), max = Math.max(...vals), span = (max - min) || 1;
+    const coords = vals.map((v, i) => {
+      const x = pad + (i / (vals.length - 1)) * (w - pad * 2);
+      const y = pad + (1 - (v - min) / span) * (h - pad * 2);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    });
+    const stroke = isUp === true ? 'var(--market-up)' : isUp === false ? 'var(--market-down)' : 'var(--accent)';
+    const area = `${coords[0].split(',')[0]},${h - pad} ${coords.join(' ')} ${coords[coords.length - 1].split(',')[0]},${h - pad}`;
+    return `<svg viewBox="0 0 ${w} ${h}" class="market-chart-svg" role="img" aria-label="Price history chart"><polygon points="${area}" fill="${stroke}" opacity="0.14"/><polyline points="${coords.join(' ')}" fill="none" stroke="${stroke}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  }
+
+  async function openMarketInspector(symbol, label, range = '1mo') {
+    const modal = $('storyModal'); if (!modal) return;
+    $('storyModalCat').textContent = 'MARKET TERMINAL · LIVE';
+    $('storyModalTitle').textContent = label || symbol;
+    $('storyModalBody').textContent = 'Loading multi-range chart and market fundamentals…';
+    $('storyModalMeta').innerHTML = '';
+    const intel = $('storyModalIntel');
+    if (intel) { intel.hidden = false; intel.innerHTML = '<div class="route-skeleton-row" aria-hidden="true"><i></i><span><b></b><em></em></span></div>'; }
+    modal.classList.add('open'); modal.setAttribute('aria-hidden', 'false');
+    document.body.style.overflow = 'hidden';
+
+    try {
+      const [hist, news] = await Promise.all([
+        getJSON(`/api/market/history?symbol=${encodeURIComponent(symbol)}&range=${encodeURIComponent(range)}`, { timeout: 8000 }),
+        getJSON(`/api/suggest?q=${encodeURIComponent((label || symbol).split('/')[0])}`, { timeout: 4000 }).catch(() => ({ results: [] }))
+      ]);
+      const p = hist?.price;
+      const prev = hist?.previous_close;
+      const dec = Number.isFinite(p) && p > 0 && p < 10 ? 4 : 2;
+      const fmt = v => Number.isFinite(Number(v)) ? Number(v).toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec }) : '—';
+      const chg = (p != null && prev != null && prev !== 0) ? (p - prev) : null;
+      const pct = chg != null ? (chg / prev) * 100 : null;
+      const isUp = chg == null ? null : chg >= 0;
+      const ranges = ['1d', '5d', '1mo', '6mo', '1y', '5y'];
+      const rangeBtns = ranges.map(r => `<button type="button" class="market-mini-btn ${r === (hist.range || range) ? 'active' : ''}" data-insp-range="${r}">${r.toUpperCase()}</button>`).join('');
+      const relNews = (news?.results || []).slice(0, 3).map(n => `<button type="button" class="schedule-related-link" data-open-event="${esc(n.id || '')}"><span>${esc(n.title || '')}</span><small>${esc(n.domain || n.topic || '')}</small></button>`).join('');
+
+      $('storyModalBody').innerHTML = `<div class="insp-hero"><strong class="insp-price">${fmt(p)} <small>${esc(hist.currency || '')}</small></strong><span class="market-change ${isUp === true ? 'up' : isUp === false ? 'down' : 'flat'}">${chg != null ? `${chg >= 0 ? '+' : ''}${fmt(chg)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)` : '—'}</span></div>`;
+      $('storyModalMeta').innerHTML = [
+        `<span>${esc(hist.exchange || 'Global Exchange')}</span>`,
+        `<span>${esc(hist.provider || 'Yahoo Finance')}</span>`,
+        `<span>${hist.is_open ? 'OPEN' : 'CLOSED'}</span>`
+      ].join(' · ');
+      if (intel) {
+        intel.innerHTML = `<div class="insp-ranges">${rangeBtns}</div>
+          <div class="insp-chart-wrap">${renderAreaChartSVG(hist.points || [], isUp)}</div>
+          <div class="insp-stats">
+            <div><small>Period High</small><b>${fmt(hist.high)}</b></div>
+            <div><small>Period Low</small><b>${fmt(hist.low)}</b></div>
+            <div><small>52W High</small><b>${fmt(hist.fifty_two_week_high)}</b></div>
+            <div><small>52W Low</small><b>${fmt(hist.fifty_two_week_low)}</b></div>
+            <div><small>Prev Close</small><b>${fmt(prev)}</b></div>
+            <div><small>Volume</small><b>${hist.volume ? Number(hist.volume).toLocaleString() : '—'}</b></div>
+          </div>
+          ${relNews ? `<div class="insp-news"><strong class="panel-kicker">RELATED MARKET REPORTING</strong><div class="insp-news-list">${relNews}</div></div>` : ''}`;
+        intel.querySelectorAll('[data-insp-range]').forEach(b => b.addEventListener('click', () => openMarketInspector(symbol, label, b.dataset.inspRange)));
+        intel.querySelectorAll('[data-open-event]').forEach(b => b.addEventListener('click', () => openStory(b.dataset.openEvent)));
+      }
+    } catch (_) {
+      $('storyModalBody').textContent = 'Detailed market history is temporarily unavailable for this symbol.';
+      if (intel) intel.innerHTML = '';
+    }
+  }
+
+  function bindMarketBoardControls() {
+    const board = $('liveMarketBoard');
+    if (!board) return;
+    board.querySelectorAll('[data-inspect-symbol]').forEach(el => {
+      el.addEventListener('click', (e) => {
+        if (e.target.closest('button')) return;
+        openMarketInspector(el.dataset.inspectSymbol, el.dataset.inspectLabel);
+      });
+      if (el.tagName === 'BUTTON') {
+        el.addEventListener('click', () => openMarketInspector(el.dataset.inspectSymbol, el.dataset.inspectLabel));
+      }
+    });
+    const updateConv = () => {
+      const amt = Number(board.querySelector('#fxConvAmount')?.value || 0);
+      const code = board.querySelector('#fxConvCode')?.value || '';
+      state.fxAmount = String(amt);
+      state.fxCode = code;
+      const m = state.latestMarket || state.bootstrap?.market;
+      const fxGroup = (m?.groups || []).find(g => g.id === 'currency');
+      const row = (fxGroup?.items || []).find(r => r.label === code);
+      const out = board.querySelector('#fxConvResult');
+      if (out && row?.price != null) {
+        out.textContent = `= ₹${(amt * Number(row.price)).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} INR`;
+      }
+    };
+    board.querySelector('#fxConvAmount')?.addEventListener('input', updateConv);
+    board.querySelector('#fxConvCode')?.addEventListener('change', updateConv);
+    board.querySelector('#customizeMarketsBtn')?.addEventListener('click', () => {
+      state.marketCustomizeOpen = !state.marketCustomizeOpen;
+      board.innerHTML = renderLiveMarketDashboard(state.latestMarket || state.bootstrap?.market);
+      bindMarketBoardControls();
+    });
+    board.querySelectorAll('[data-market-expand]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (!state.marketExpanded) state.marketExpanded = new Set();
+        const id = btn.dataset.marketExpand;
+        if (state.marketExpanded.has(id)) state.marketExpanded.delete(id);
+        else state.marketExpanded.add(id);
+        board.innerHTML = renderLiveMarketDashboard(state.latestMarket || state.bootstrap?.market);
+        bindMarketBoardControls();
+      });
+    });
+    board.querySelectorAll('[data-market-move]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.marketMove;
+        const dir = Number(btn.dataset.dir);
+        const prefs = getMarketPrefs();
+        const idx = prefs.order.indexOf(id);
+        const target = idx + dir;
+        if (idx >= 0 && target >= 0 && target < prefs.order.length) {
+          [prefs.order[idx], prefs.order[target]] = [prefs.order[target], prefs.order[idx]];
+          saveMarketPrefs(prefs);
+          board.innerHTML = renderLiveMarketDashboard(state.latestMarket || state.bootstrap?.market);
+          bindMarketBoardControls();
+        }
+      });
+    });
+    board.querySelectorAll('[data-toggle-symbol]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const key = btn.dataset.toggleSymbol;
+        const prefs = getMarketPrefs();
+        const idx = prefs.hidden.indexOf(key);
+        if (idx >= 0) prefs.hidden.splice(idx, 1);
+        else prefs.hidden.push(key);
+        saveMarketPrefs(prefs);
+        board.innerHTML = renderLiveMarketDashboard(state.latestMarket || state.bootstrap?.market);
+        bindMarketBoardControls();
+      });
+    });
+    const addCustomSymbol = (symRaw) => {
+      const sym = String(symRaw || '').trim().toUpperCase();
+      if (!sym) return;
+      const prefs = getMarketPrefs();
+      if (!prefs.custom.includes(sym)) {
+        prefs.custom.push(sym);
+        saveMarketPrefs(prefs);
+        announceAction(`Added ${sym} to Custom Watchlist.`);
+        refreshLiveMarketNow();
+      }
+      const sug = board.querySelector('#customTickerSuggestions');
+      if (sug) { sug.innerHTML = ''; sug.classList.remove('open'); }
+      const inp = board.querySelector('#customTickerInput');
+      if (inp) inp.value = '';
+    };
+    board.querySelector('#addCustomTickerBtn')?.addEventListener('click', () => {
+      addCustomSymbol(board.querySelector('#customTickerInput')?.value);
+    });
+    board.querySelector('#customTickerInput')?.addEventListener('input', (e) => {
+      const q = String(e.target.value || '').trim();
+      const sug = board.querySelector('#customTickerSuggestions');
+      if (state.customTickerTimer) clearTimeout(state.customTickerTimer);
+      if (!q) { if (sug) { sug.innerHTML = ''; sug.classList.remove('open'); } return; }
+      state.customTickerTimer = setTimeout(async () => {
+        try {
+          const d = await getJSON(`/api/market/search?q=${encodeURIComponent(q)}`, { timeout: 4000 });
+          const rows = d?.results || [];
+          if (!sug) return;
+          if (!rows.length) { sug.innerHTML = ''; sug.classList.remove('open'); return; }
+          sug.innerHTML = rows.map(r => `<button type="button" class="search-suggestion" data-pick-symbol="${esc(r.symbol)}"><span class="sug-main"><b class="sug-badge">${esc(r.type || 'MARKET')}</b><span>${highlightMatch(r.symbol, q)} — ${highlightMatch(r.name, q)}</span>${r.exchange ? `<small class="sug-exch">· ${esc(r.exchange)}</small>` : ''}</span><span class="sug-add-pill" aria-hidden="true">+ Add</span></button>`).join('');
+          sug.classList.add('open');
+          sug.querySelectorAll('[data-pick-symbol]').forEach(btn => btn.addEventListener('click', () => addCustomSymbol(btn.dataset.pickSymbol)));
+        } catch (_) {}
+      }, 150);
+    });
+    board.querySelector('#customTickerInput')?.addEventListener('keydown', (e) => {
+      const sug = board.querySelector('#customTickerSuggestions');
+      const rows = sug?.classList.contains('open') ? [...sug.querySelectorAll('.search-suggestion')] : [];
+      const cur = rows.findIndex(x => x.classList.contains('keyboard-active'));
+      if (e.key === 'ArrowDown' && rows.length) { e.preventDefault(); rows.forEach(x => x.classList.remove('keyboard-active')); rows[(cur + 1) % rows.length].classList.add('keyboard-active'); }
+      else if (e.key === 'ArrowUp' && rows.length) { e.preventDefault(); rows.forEach(x => x.classList.remove('keyboard-active')); rows[(cur <= 0 ? rows.length : cur) - 1].classList.add('keyboard-active'); }
+      else if (e.key === 'Enter') {
+        e.preventDefault();
+        if (cur >= 0 && rows[cur]) rows[cur].click();
+        else addCustomSymbol(e.target.value);
+      }
+    });
+    board.querySelector('#resetMarketPrefsBtn')?.addEventListener('click', () => {
+      saveMarketPrefs({ order: ['india', 'global', 'currency', 'commodities'], hidden: [], custom: [] });
+      state.marketExpanded = new Set();
+      announceAction('Market Watch preferences reset.');
+      board.innerHTML = renderLiveMarketDashboard(state.latestMarket || state.bootstrap?.market);
+      bindMarketBoardControls();
+    });
+    board.querySelector('[data-market-clear-custom]')?.addEventListener('click', () => {
+      const prefs = getMarketPrefs();
+      prefs.custom = [];
+      saveMarketPrefs(prefs);
+      board.innerHTML = renderLiveMarketDashboard(state.latestMarket || state.bootstrap?.market);
+      bindMarketBoardControls();
+    });
+  }
+
+  async function refreshLiveMarketNow() {
+    try {
+      const prefs = getMarketPrefs();
+      const qs = prefs.custom.length ? `?symbols=${encodeURIComponent(prefs.custom.join(','))}` : '';
+      const m = await getJSON(`/api/market${qs}`, { timeout: 8000 });
+      if (m?.groups?.length) {
+        state.latestMarket = m;
+        renderMarkets(m);
+        if (state.route === 'Markets') {
+          const board = $('liveMarketBoard');
+          if (board && !board.querySelector('#customTickerInput:focus')) {
+            board.innerHTML = renderLiveMarketDashboard(m);
+            bindMarketBoardControls();
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
   async function renderArticleRoute(route) {
     const host = $('mainView');
-    host.innerHTML = `<section class="route-page"><div class="section-heading"><div><span class="section-kicker">LIVE STREAM</span><h1>${esc(routeLabel(route))}</h1><p class="route-sub">${esc(routeDescription(route))}</p></div></div><div class="route-stack-container" style="margin-bottom: 24px;"></div><div class="latest-card">${loadingRows()}</div></section>`;
+    const marketHtml = route === 'Markets' ? `<div id="liveMarketBoard">${renderLiveMarketDashboard(state.latestMarket || state.bootstrap?.market)}</div>` : '';
+    host.innerHTML = `<section class="route-page"><div class="section-heading"><div><span class="section-kicker">LIVE STREAM</span><h1>${esc(routeLabel(route))}</h1><p class="route-sub">${esc(routeDescription(route))}</p></div><button type="button" class="read-audio-btn" id="routeAudioBtn">${AUDIO_SVG_LISTEN}<span>Listen</span></button></div><div class="route-stack-container" style="margin-bottom: 24px;"></div>${marketHtml}<div class="latest-card">${loadingRows()}</div></section>`;
+    $('routeAudioBtn')?.addEventListener('click', (ev) => {
+      const top = (state.articles || []).slice(0, 5).map((a, i) => `${i + 1}. ${a.title}`).join('. ');
+      if (!top) { announceAction('No stories loaded yet to read.'); return; }
+      toggleSpeech(`${routeLabel(route)} briefing. ${top}`, ev.currentTarget, `${routeLabel(route)} Briefing`, 'Listen');
+    });
+    if (route === 'Markets') {
+      bindMarketBoardControls();
+      refreshLiveMarketNow();
+    }
     const seq = ++state.requestSeq;
     try {
       const params = new URLSearchParams({ limit: '80' });
@@ -1169,23 +1840,42 @@
         listItems = state.articles;
       }
 
-      host.querySelector('.route-stack-container').innerHTML = stackHtml;
-      host.querySelector('.latest-card').innerHTML = articleRows(listItems);
+      const stackEl = host.querySelector('.route-stack-container');
+      const latestEl = host.querySelector('.latest-card');
+      if (stackEl) stackEl.innerHTML = stackHtml;
+      if (latestEl) latestEl.innerHTML = articleRows(listItems);
 
       bindStackControls();
       wireDynamicInteractions();
     } catch (err) {
-      host.querySelector('.latest-card').innerHTML = '<div class="empty-state">Live article data is temporarily unavailable. No substitute content has been generated.</div>';
+      if (seq !== state.requestSeq) return;
+      const latestEl = host.querySelector('.latest-card');
+      if (latestEl) latestEl.innerHTML = '<div class="empty-state">Live article data is temporarily unavailable. No substitute content has been generated.</div>';
     }
   }
 
   async function renderFollowUpPage() {
     const host = $('mainView');
-    host.innerHTML = `<section class="route-page"><div class="section-heading"><div><span class="section-kicker">CONTINUING WATCH</span><h1>Follow-up</h1><p class="route-sub">Continuing developments connected to stories already being monitored.</p></div></div><div class="latest-card">${loadingRows('Loading follow-up intelligence...')}</div></section>`;
+    host.innerHTML = `<section class="route-page"><div class="section-heading"><div><span class="section-kicker">CONTINUING WATCH</span><h1>Follow-up &amp; Priority Alerts</h1><p class="route-sub">Track topics for instant lock-screen alerts and monitor continuing story developments.</p></div></div>${renderTopicPriorityPanel()}<div class="latest-card">${loadingRows('Loading follow-up intelligence...')}</div></section>`;
+    bindTopicPriorityControls(host);
     try {
       const d = await getJSON(`/api/follow-up?session=${encodeURIComponent(followSession())}`);
       state.followUp = d;
-      const list = d.active || d.followed || d.suggested || [];
+      let list = d.active || d.followed || d.suggested || [];
+      if (!list.length && state.bootstrap) {
+        const trackedSet = new Set((state.trackedTopics || []).map(t => t.toLowerCase()));
+        const pool = [...(state.bootstrap.home?.flash || []), ...(state.bootstrap.home?.emerging || []), ...(state.bootstrap.home?.important || []), ...(state.bootstrap.latest || [])];
+        const seenIds = new Set();
+        list = pool.filter(ev => {
+          const eid = String(ev?.id || ev?.event_id || '');
+          if (!eid || seenIds.has(eid) || !ev?.title) return false;
+          const t = String(ev.topic || 'World').toLowerCase();
+          const matchTracked = !trackedSet.size || trackedSet.has(t) || (t === 'markets' && trackedSet.has('market')) || (t === 'geopolitics' && trackedSet.has('geopolitical'));
+          if (!matchTracked) return false;
+          seenIds.add(eid);
+          return true;
+        }).slice(0, 12);
+      }
       host.querySelector('.latest-card').innerHTML = list.length ? list.map(x => {
         const isSchedule = Number(x.start_ts) > 0;
         const pub = x.latest_published || x.published;
@@ -1195,10 +1885,10 @@
         const clock = isSchedule
           ? `<time class="latest-time scheduled" aria-label="Scheduled ${esc(date)}"><span>${x.time_known ? esc(formatTime(x.start_ts)) : ''}</span><small>${esc(date)}</small><em>Scheduled</em></time>`
           : clockMarkup(pub, x.last_seen);
-        const description = isSchedule ? (x.description || '') : (x.what_changed || x.why_monitoring || x.previous_state || '');
+        const description = isSchedule ? (x.description || '') : (x.what_changed || x.why_monitoring || x.previous_state || x.description || '');
         const related = isSchedule && Array.isArray(x.related) && x.related.length ? `<div class="schedule-followed-updates"><strong>RELATED REPORTS</strong>${x.related.slice(0, 3).map(r => `<button type="button" class="schedule-related-link" data-open-event="${esc(r.id || '')}"><span>${esc(r.title || '')}</span><small>${esc((r.relationship_evidence || []).slice(0, 2).join(' · '))}</small></button>`).join('')}</div>` : '';
-        return `<article class="latest-row follow-up-row" ${action}>${clock}<div class="latest-thumb-slot empty"></div><div class="latest-main"><span class="latest-cat ${topicClass(x.topic)}">${esc(isSchedule ? x.lifecycle || x.kind || 'SCHEDULED' : x.topic || 'FOLLOW-UP')}</span><h3 ${langAttr(x, x.title)}>${esc(x.title)}</h3><p ${langAttr(x, description)}>${esc(description)}</p>${related}</div><div class="latest-actions">${actionTools(x)}<button type="button" class="news-card-action follow-remove" data-unfollow-event="${esc(x.id || '')}" aria-label="Remove from Follow-up" title="Remove from Follow-up">−</button></div></article>`;
-      }).join('') : '<div class="empty-state">No follow-up stories are currently available.</div>';
+        return `<article class="latest-row follow-up-row" ${action}>${clock}<div class="latest-thumb-slot empty"></div><div class="latest-main"><span class="latest-cat ${topicClass(x.topic)}">${esc(isSchedule ? x.lifecycle || x.kind || 'SCHEDULED' : x.topic || 'PRIORITY ALERT')}</span><h3 ${langAttr(x, x.title)}>${esc(x.title)}</h3><p ${langAttr(x, description)}>${esc(description)}</p>${related}</div><div class="latest-actions">${actionTools(x)}${(d.active || []).some(a => a.id === x.id) ? `<button type="button" class="news-card-action follow-remove" data-unfollow-event="${esc(x.id || '')}" aria-label="Remove from Follow-up" title="Remove from Follow-up">−</button>` : ''}</div></article>`;
+      }).join('') : '<div class="empty-state">No priority updates right now.</div>';
       wireDynamicInteractions();
     } catch {
       host.querySelector('.latest-card').innerHTML = '<div class="empty-state">Follow-up intelligence is temporarily unavailable.</div>';
@@ -1206,8 +1896,174 @@
   }
 
   function renderReadPage() {
-    const rows = state.bootstrap?.home?.read_next || [];
-    $('mainView').innerHTML = `<section class="route-page"><div class="section-heading"><div><span class="section-kicker">AETHERIA READ</span><h1>Aetheria Read</h1><p class="route-sub">Context and explanation attached to current active developments.</p></div></div><div class="latest-card">${articleRows(rows.map(x => ({ ...x, event_id: x.id, source: { name: x.domain }, published: x.latest_published || x.published })))}</div></section>`;
+    if (!state.bootstrap) {
+      $('mainView').innerHTML = `<section class="route-page"><div class="section-heading"><div><span class="section-kicker">AETHERIA READ</span><h1>Aetheria Read</h1><p class="route-sub">AI-synthesized dossiers, cross-desk verification, and deep context across active developments.</p></div></div><div class="latest-card">${loadingRows('Loading Aetheria Read intelligence...')}</div></section>`;
+      return;
+    }
+    const h = state.bootstrap?.home || {};
+    const pool = [...(h.read_next || []), ...(h.important || []), ...(h.emerging || []), ...(state.bootstrap?.latest || [])];
+    const seen = new Set();
+    const rows = pool.filter(x => {
+      const id = String(x?.id || x?.event_id || '');
+      if (!id || seen.has(id) || !x?.title) return false;
+      x.id = id;
+      seen.add(id);
+      return true;
+    });
+
+    const filter = state.readFilter || 'all';
+    const filtered = rows.filter(x => {
+      const score = storyImpactScore(x);
+      const srcs = Number(x.source_count || x.sources || 1);
+      const isIndia = String(x.topic || '').toLowerCase() === 'india' || Number(x.india_relevance || 0) >= 0.25;
+      if (filter === 'impact') return score >= 50;
+      if (filter === 'multisource') return srcs >= 3;
+      if (filter === 'india') return isIndia;
+      return true;
+    });
+
+    // Live cross-story AI synthesis across current universe
+    const topicCounts = {};
+    const entityCounts = {};
+    let totalSources = 0;
+    for (const r of rows) {
+      const t = String(r.topic || 'World');
+      topicCounts[t] = (topicCounts[t] || 0) + 1;
+      totalSources += Number(r.source_count || r.sources || 1);
+      let ents = [];
+      if (Array.isArray(r.entities)) ents = r.entities;
+      else if (typeof r.entities === 'string' && r.entities.trim().startsWith('[')) {
+        try { ents = JSON.parse(r.entities); } catch (_) {}
+      }
+      if (!ents.length && r.title) {
+        const matches = String(r.title).match(/\b[A-Z][a-zA-Z]{2,}(?:\s+[A-Z][a-zA-Z]{2,})?/g) || [];
+        ents = matches.filter(w => !/^(?:The|This|That|With|From|After|Over|Amid|Into|Under|How|Why|What|When|Where|Who|Live|Breaking|Updates?|One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten|Several|Many|First|Second|Third|New|Major)$/i.test(w));
+      }
+      for (const ent of ents.slice(0, 4)) {
+        const name = String(ent || '').replace(/_/g, ' ').trim();
+        if (name.length > 2) entityCounts[name] = (entityCounts[name] || 0) + 1;
+      }
+    }
+    const topTopics = Object.entries(topicCounts).sort((a, b) => b[1] - a[1]).slice(0, 4);
+    const topEntities = Object.entries(entityCounts).sort((a, b) => b[1] - a[1]).slice(0, 6);
+
+    const synthesisCard = `<section class="read-ai-synthesis">
+      <div class="read-ai-syn-head">
+        <div><span class="panel-kicker">LIVE AI SYNTHESIS</span><h2>Cross-Story Intelligence Brief</h2></div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <button type="button" class="read-audio-btn" id="readAudioBtn">${AUDIO_SVG_LISTEN}<span>Listen</span></button>
+          <span class="read-ai-syn-stat">${rows.length} stories · ${totalSources} corroborating reports</span>
+        </div>
+      </div>
+      <div class="read-ai-syn-grid">
+        <div><small>DOMINANT COVERAGE CLUSTERS</small><div class="read-ai-pills">${topTopics.map(([t, c]) => `<button type="button" class="read-actor-chip" data-route="${esc(ROUTES.includes(t) ? t : 'Latest')}">${esc(t)} (${c})</button>`).join('') || '<span>Indexing…</span>'}</div></div>
+        <div><small>ACTIVE ENTITIES &amp; STAKEHOLDERS</small><div class="read-ai-pills">${topEntities.map(([e, c]) => `<button type="button" class="read-actor-chip" data-read-entity="${esc(e)}">${esc(e)}</button>`).join('') || '<span>Extracting…</span>'}</div></div>
+      </div>
+      <div class="read-filter-bar">
+        ${[['all', 'All Dossiers'], ['impact', 'High Impact (50+)'], ['multisource', 'Multi-Source (3+)'], ['india', 'India Focus']].map(([k, lbl]) => `<button type="button" class="notif-tab ${filter === k ? 'active' : ''}" data-read-filter="${k}">${lbl}</button>`).join('')}
+      </div>
+    </section>`;
+
+    const cards = filtered.length ? filtered.slice(0, 24).map(x => {
+      const score = storyImpactScore(x);
+      const srcs = Number(x.source_count || x.sources || 1);
+      const pub = x.latest_published || x.published || x.last_seen;
+      const summary = String(x.description || x.reason || '').trim();
+      const domain = String(x.latest_domain || x.domain || '').trim();
+      return `<article class="read-dossier-card" data-open-event="${esc(x.id || '')}" tabindex="0" role="button">
+        <div class="read-dossier-top">
+          <span class="latest-cat ${topicClass(x.topic)}">${esc((x.topic || 'WORLD').toUpperCase())}</span>
+          <div class="read-dossier-badges">
+            ${score > 0 ? `<span class="read-dossier-score">Impact ${score}</span>` : ''}
+            <span class="read-dossier-srcs">${srcs} source${srcs === 1 ? '' : 's'}</span>
+          </div>
+        </div>
+        <h3 ${langAttr(x, x.title)}>${esc(x.title)}</h3>
+        ${summary ? `<p class="read-dossier-summary" ${langAttr(x, summary)}>${esc(summary)}</p>` : ''}
+        <div class="read-dossier-foot">
+          <span>${esc([domain, pub ? formatAge(pub) : ''].filter(Boolean).join(' · '))}</span>
+          <span class="read-dossier-cta">Open AI Dossier →</span>
+        </div>
+      </article>`;
+    }).join('') : '<div class="empty-state">No dossiers match this filter right now.</div>';
+
+    const history = getReadingHistory();
+    const historyHtml = history.length ? `<section class="read-history-strip">
+      <div class="notif-briefing-head">
+        <strong>✦ PERSONAL KNOWLEDGE MEMORY</strong>
+        <small style="color:var(--ink-muted)">${history.length} recently explored</small>
+      </div>
+      <div class="read-assistant-chips">
+        ${history.slice(0, 6).map(hItem => `<button type="button" class="read-actor-chip" data-open-event="${esc(hItem.id)}">${esc(hItem.title.slice(0, 52))}${hItem.title.length > 52 ? '…' : ''}</button>`).join('')}
+      </div>
+    </section>` : '';
+
+    const assistantHtml = `<section class="read-assistant-box" aria-label="AI Personal News Assistant">
+      <div class="notif-briefing-head">
+        <strong>✦ AETHERIA AI PERSONAL ASSISTANT</strong>
+        <small style="color:var(--ink-muted)">Answers strictly from live verified events</small>
+      </div>
+      <div class="read-assistant-chips">
+        <button type="button" class="notif-tab" data-global-ask="Today's top 5 developments">Today's Top 5</button>
+        <button type="button" class="notif-tab" data-global-ask="What happened in my tracked topics?">My Tracked Topics</button>
+        <button type="button" class="notif-tab" data-global-ask="Major India developments">India Focus</button>
+        <button type="button" class="notif-tab" data-global-ask="What changed today?">What Changed Today</button>
+      </div>
+      <form class="read-assistant-form" id="globalAssistantForm">
+        <input type="text" id="globalAssistantInput" placeholder="Ask e.g. What happened in today's major technology news?" aria-label="Ask Aetheria AI Assistant">
+        <button type="submit" class="market-mini-btn">Ask</button>
+      </form>
+      <div class="read-assistant-answer" id="globalAssistantAnswer" hidden></div>
+    </section>`;
+
+    $('mainView').innerHTML = `<section class="route-page"><div class="section-heading"><div><span class="section-kicker">AETHERIA READ</span><h1>Aetheria Read</h1><p class="route-sub">AI-synthesized dossiers, cross-desk verification, and deep context across active developments.</p></div></div>${synthesisCard}${assistantHtml}${historyHtml}<div class="read-dossier-grid">${cards}</div></section>`;
+    const answerGlobalQ = (qRaw) => {
+      const q = String(qRaw || '').trim();
+      const box = $('globalAssistantAnswer');
+      if (!q || !box) return;
+      const ql = q.toLowerCase();
+      const all = [...rows, ...(state.bootstrap?.latest || [])];
+      const uniq = [];
+      const seenA = new Set();
+      for (const item of all) {
+        const id = String(item?.id || '');
+        if (!id || seenA.has(id) || !item?.title) continue;
+        seenA.add(id);
+        uniq.push(item);
+      }
+      let matches = uniq;
+      if (ql.includes('tracked') && state.trackedTopics.length) {
+        const tr = new Set(state.trackedTopics.map(t => t.toLowerCase()));
+        matches = uniq.filter(x => tr.has(String(x.topic || '').toLowerCase()));
+      } else if (ql.includes('india')) {
+        matches = uniq.filter(x => String(x.topic || '').toLowerCase() === 'india' || Number(x.india_relevance || 0) >= 0.25);
+      } else if (!ql.includes('top 5') && !ql.includes('changed')) {
+        const words = ql.split(/\s+/).filter(w => w.length > 2);
+        const filteredQ = uniq.filter(x => {
+          const hay = `${x.title} ${x.topic || ''} ${x.description || ''} ${x.what_changed || ''}`.toLowerCase();
+          return words.some(w => hay.includes(w));
+        });
+        if (filteredQ.length) matches = filteredQ;
+      }
+      const top5 = matches.slice(0, 5);
+      if (!top5.length) {
+        box.innerHTML = 'No verified live events match that query right now.';
+      } else {
+        box.innerHTML = `<strong>Verified Intelligence Brief (${top5.length} developments):</strong><ul>${top5.map(x => `<li><a href="#${esc(x.id)}" data-open-event="${esc(x.id)}">${esc(x.title)}</a> <small style="color:var(--ink-muted)">(${esc(x.topic || 'World')} · ${esc(x.latest_domain || x.domain || 'Aetheria')})</small></li>`).join('')}</ul>`;
+        box.querySelectorAll('[data-open-event]').forEach(a => a.addEventListener('click', (ev) => { ev.preventDefault(); openStory(a.dataset.openEvent); }));
+      }
+      box.hidden = false;
+    };
+    $('readAudioBtn')?.addEventListener('click', (ev) => {
+      const top = filtered.slice(0, 5).map((x, i) => `${i + 1}. ${x.title}`).join('. ');
+      if (!top) { announceAction('No dossiers loaded yet.'); return; }
+      toggleSpeech(`Aetheria Read intelligence brief. ${top}`, ev.currentTarget, 'Aetheria Read Brief', 'Listen');
+    });
+    $('mainView').querySelectorAll('[data-global-ask]').forEach(b => b.addEventListener('click', () => answerGlobalQ(b.dataset.globalAsk)));
+    $('globalAssistantForm')?.addEventListener('submit', (ev) => { ev.preventDefault(); answerGlobalQ($('globalAssistantInput')?.value); });
+    $('mainView').querySelectorAll('[data-read-filter]').forEach(btn => btn.addEventListener('click', () => { state.readFilter = btn.dataset.readFilter; renderReadPage(); }));
+    $('mainView').querySelectorAll('[data-read-entity]').forEach(btn => btn.addEventListener('click', () => { state.searchQuery = btn.dataset.readEntity; navigate('Search'); }));
+    $('mainView').querySelectorAll('[data-open-event]').forEach(card => card.addEventListener('click', () => openStory(card.dataset.openEvent)));
     wireDynamicInteractions();
   }
 
@@ -1233,20 +2089,40 @@
   }
 
   function renderSearchPage() {
-    $('mainView').innerHTML = `<section class="route-page"><div class="section-heading"><div><span class="section-kicker">DISCOVERY</span><h1>Search</h1><p class="route-sub">Search the current Aetheria story universe.</p></div></div><div class="route-search"><input id="routeSearchInput" type="search" autocomplete="off" placeholder="Search live news, topics or sources…" value="${esc(state.searchQuery || '')}" aria-label="Search live news"><button id="routeSearchButton" class="btn-primary" type="button">Search</button></div><div class="latest-card" id="searchResults">${state.searchQuery ? loadingRows('Searching live reporting...') : '<div class="empty-state">Enter a search term.</div>'}</div></section>`;
-    $('routeSearchButton').onclick = () => runRouteSearch();
-    $('routeSearchInput').addEventListener('keydown', e => { if (e.key === 'Enter') runRouteSearch(); });
+    $('mainView').innerHTML = `<section class="route-page"><div class="section-heading"><div><span class="section-kicker">DISCOVERY</span><h1>Search</h1><p class="route-sub">Search live news, topics, sources, or market symbols (case-insensitive).</p></div></div><div class="route-search" style="position:relative;"><input id="routeSearchInput" type="search" autocomplete="off" placeholder="Search live news, topics, sources or tickers…" value="${esc(state.searchQuery || '')}" aria-label="Search live news"><div class="search-suggestions" id="routeSearchSuggestions" aria-live="polite"></div><button id="routeSearchButton" class="btn-primary" type="button">Search</button></div><div class="latest-card" id="searchResults">${state.searchQuery ? loadingRows('Searching live reporting...') : '<div class="empty-state">Enter a search term.</div>'}</div></section>`;
+    $('routeSearchButton').onclick = () => { $('routeSearchSuggestions')?.classList.remove('open'); runRouteSearch(); };
+    $('routeSearchInput').addEventListener('input', () => {
+      if (state.routeSearchTimer) clearTimeout(state.routeSearchTimer);
+      state.routeSearchTimer = setTimeout(() => updateSearchSuggestions('routeSearchInput', 'routeSearchSuggestions'), 120);
+      if (state.routeLiveSearchTimer) clearTimeout(state.routeLiveSearchTimer);
+      const qVal = ($('routeSearchInput')?.value || '').trim();
+      if (qVal.length >= 2) {
+        state.routeLiveSearchTimer = setTimeout(() => runRouteSearch(qVal, { keepSuggestions: true }), 260);
+      }
+    });
+    $('routeSearchInput').addEventListener('keydown', e => {
+      const host = $('routeSearchSuggestions');
+      const rows = host?.classList.contains('open') ? [...host.querySelectorAll('.search-suggestion')] : [];
+      const current = rows.findIndex(x => x.classList.contains('keyboard-active'));
+      if (e.key === 'ArrowDown' && rows.length) { e.preventDefault(); rows.forEach(x => x.classList.remove('keyboard-active')); const n = (current + 1) % rows.length; rows[n].classList.add('keyboard-active'); rows[n].scrollIntoView({ block: 'nearest' }); }
+      else if (e.key === 'ArrowUp' && rows.length) { e.preventDefault(); rows.forEach(x => x.classList.remove('keyboard-active')); const n = (current <= 0 ? rows.length : current) - 1; rows[n].classList.add('keyboard-active'); rows[n].scrollIntoView({ block: 'nearest' }); }
+      else if (e.key === 'Enter') {
+        if (current >= 0 && rows[current]) { e.preventDefault(); rows[current].click(); }
+        else { host?.classList.remove('open'); runRouteSearch(); }
+      }
+    });
     requestAnimationFrame(() => {
       const input = $('routeSearchInput');
       if (input) { input.focus({preventScroll:true}); input.setSelectionRange(input.value.length, input.value.length); }
       if (state.searchQuery) runRouteSearch(state.searchQuery);
     });
   }
-  async function runRouteSearch(queryOverride = '') {
+  async function runRouteSearch(queryOverride = '', opts = {}) {
     const q = String(queryOverride || $('routeSearchInput')?.value || '').trim();
     if (!q) return;
     state.searchQuery = q;
-    const input = $('routeSearchInput'); if (input) input.value = q;
+    const input = $('routeSearchInput'); if (input && queryOverride && input.value !== q) input.value = q;
+    if (!opts.keepSuggestions) $('routeSearchSuggestions')?.classList.remove('open');
     const resultsHost = $('searchResults'); if (!resultsHost) return;
     resultsHost.innerHTML = loadingRows('Searching live reporting...');
     try {
@@ -1258,22 +2134,90 @@
     }
   }
 
-  function renderSearchSuggestions(items) {
-    const host = $('searchSuggestions'); if (!host) return;
+  function highlightMatch(text, query) {
+    const raw = String(text || '');
+    const q = String(query || '').trim();
+    if (!q) return esc(raw);
+    const terms = q.split(/\s+/).filter(Boolean).slice(0, 4).map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    if (!terms.length) return esc(raw);
+    const re = new RegExp(`(${terms.join('|')})`, 'gi');
+    return raw.split(re).map((part, i) => i % 2 === 1 ? `<mark class="search-hl">${esc(part)}</mark>` : esc(part)).join('');
+  }
+
+  function localInstantSuggestions(q) {
+    const ql = q.toLowerCase();
+    const out = [];
+    for (const r of ROUTES) {
+      if (r !== 'Search' && r.toLowerCase().includes(ql)) {
+        out.push({ kind: 'topic', route: r, title: r, meta: 'Topic / Section' });
+      }
+    }
+    const mkt = state.latestMarket || state.bootstrap?.market;
+    for (const g of (mkt?.groups || [])) {
+      for (const x of (g.items || [])) {
+        const lbl = String(x.label || x.symbol || '');
+        const sym = String(x.symbol || '');
+        if (lbl.toLowerCase().includes(ql) || sym.toLowerCase().includes(ql)) {
+          out.push({ kind: 'market', symbol: sym, label: lbl, title: `${lbl}${x.price != null ? ` · ${Number(x.price).toLocaleString()}` : ''}`, meta: `Live Market · ${g.label}` });
+        }
+      }
+    }
+    return out.slice(0, 4);
+  }
+
+  function renderSearchSuggestions(items, hostId = 'searchSuggestions', query = '') {
+    const host = $(hostId); if (!host) return;
     if (!items?.length) { host.innerHTML = ''; host.classList.remove('open'); return; }
-    host.innerHTML = items.slice(0, 8).map(x => {
+    host.innerHTML = items.slice(0, 10).map(x => {
+      if (x.kind === 'topic') {
+        return `<button type="button" class="search-suggestion" data-sug-route="${esc(x.route)}"><span><b class="sug-badge">SECTION</b> ${highlightMatch(x.title, query)}<small>${esc(x.meta)}</small></span><span aria-hidden="true">→</span></button>`;
+      }
+      if (x.kind === 'market') {
+        return `<button type="button" class="search-suggestion" data-sug-market="${esc(x.symbol)}" data-sug-label="${esc(x.label)}"><span><b class="sug-badge">MARKET</b> ${highlightMatch(x.title, query)}<small>${esc(x.meta)}</small></span><span aria-hidden="true">↗</span></button>`;
+      }
       const pub = x.latest_published || x.published;
       const time = pub ? formatPublished(pub) : x.last_seen ? `Observed ${formatPublished(x.last_seen)}` : '';
-      const meta = [x.topic, x.status, time].filter(Boolean).join(' · ');
-      return `<button type="button" class="search-suggestion" data-suggestion-id="${esc(x.id || '')}"><span><b>${esc(x.title || '')}</b><small>${esc(meta)}</small></span><span aria-hidden="true">↗</span></button>`;
+      const meta = [x.topic, x.domain, time].filter(Boolean).join(' · ');
+      return `<button type="button" class="search-suggestion" data-suggestion-id="${esc(x.id || '')}"><span><b>${highlightMatch(x.title || '', query)}</b><small>${esc(meta)}</small></span><span aria-hidden="true">↗</span></button>`;
     }).join('');
     host.classList.add('open');
-    host.querySelectorAll('[data-suggestion-id]').forEach(btn => btn.addEventListener('click', () => { const q = btn.querySelector('b')?.textContent?.trim() || ''; const input = $('searchDockInput'); if (input) input.value = q; state.searchQuery = q; closeSearchDock(); navigate('Search'); }));
+    host.querySelectorAll('[data-sug-route]').forEach(btn => btn.addEventListener('click', () => { closeSearchDock(); host.classList.remove('open'); navigate(btn.dataset.sugRoute); }));
+    host.querySelectorAll('[data-sug-market]').forEach(btn => btn.addEventListener('click', () => { closeSearchDock(); host.classList.remove('open'); openMarketInspector(btn.dataset.sugMarket, btn.dataset.sugLabel); }));
+    host.querySelectorAll('[data-suggestion-id]').forEach(btn => btn.addEventListener('click', () => {
+      const q = btn.querySelector('b')?.textContent?.trim() || '';
+      const input = $(hostId === 'routeSearchSuggestions' ? 'routeSearchInput' : 'searchDockInput');
+      if (input) input.value = q;
+      state.searchQuery = q;
+      closeSearchDock();
+      host.classList.remove('open');
+      if (state.route === 'Search') runRouteSearch(q);
+      else navigate('Search');
+    }));
   }
-  async function updateSearchSuggestions() {
-    const q = ($('searchDockInput')?.value || '').trim();
-    if (q.length < 2) { renderSearchSuggestions([]); return; }
-    try { const d = await getJSON(`/api/suggest?q=${encodeURIComponent(q)}`, { timeout: 4000 }); renderSearchSuggestions(d.results || []); } catch { renderSearchSuggestions([]); }
+  async function updateSearchSuggestions(inputId = 'searchDockInput', hostId = 'searchSuggestions') {
+    const q = ($(inputId)?.value || '').trim();
+    if (q.length < 1) { renderSearchSuggestions([], hostId, q); return; }
+    if (state.suggestAbort) { try { state.suggestAbort.abort(); } catch (_) {} }
+    state.suggestAbort = new AbortController();
+    const sig = state.suggestAbort.signal;
+    const instant = localInstantSuggestions(q);
+    if (instant.length) renderSearchSuggestions(instant, hostId, q);
+    try {
+      const [newsRes, mktRes] = await Promise.all([
+        getJSON(`/api/suggest?q=${encodeURIComponent(q)}`, { timeout: 4000, signal: sig }).catch(() => ({ results: [] })),
+        q.length >= 2 ? getJSON(`/api/market/search?q=${encodeURIComponent(q)}`, { timeout: 3500, signal: sig }).catch(() => ({ results: [] })) : Promise.resolve({ results: [] })
+      ]);
+      if (sig.aborted) return;
+      const seenSyms = new Set(instant.filter(x => x.kind === 'market').map(x => x.symbol));
+      const liveMarkets = (mktRes?.results || [])
+        .filter(r => !seenSyms.has(r.symbol))
+        .slice(0, 3)
+        .map(r => ({ kind: 'market', symbol: r.symbol, label: r.symbol, title: `${r.symbol} — ${r.name}`, meta: `${r.type || 'MARKET'} · ${r.exchange || ''}` }));
+      const merged = [...instant, ...liveMarkets, ...(newsRes?.results || [])];
+      renderSearchSuggestions(merged, hostId, q);
+    } catch {
+      if (!sig.aborted) renderSearchSuggestions(instant, hostId, q);
+    }
   }
   function openSearchDock() {
     closeAllPopups('search');
@@ -1308,7 +2252,7 @@
     closeCategoryPanels();
     setActiveNav();
     if (state.route === 'Home') {
-      if (!state.bootstrap) { $('mainView').innerHTML = '<section class="route-page"><div class="empty-state">Loading the live Aetheria world model…</div></section>'; return; }
+      if (!state.bootstrap) { $('mainView').innerHTML = homeSkeletonMarkup(); return; }
       $('mainView').innerHTML = renderHome();
       bindHome();
       startStackTimer();
@@ -1550,56 +2494,102 @@
       const currentFirstId = state.articles?.[0]?.id || '';
       const newFirstId = newArticles[0]?.id || '';
       if (currentFirstId !== newFirstId) {
-        state.articles = newArticles;
-        const host = $('mainView');
-        if (!host) return;
-        const total = state.articles.length;
-        const stackCount = Math.min(10, Math.max(5, total >= 14 ? 10 : total >= 9 ? total - 4 : total));
-        const devCount = total >= stackCount + 4 ? 4 : 0;
-        let stackHtml = '';
-        let listItems = state.articles;
-        if (total >= 5) {
-          const isCategory = !['Latest'].includes(route);
-          const developingItems = devCount ? state.articles.slice(stackCount, stackCount + devCount) : [];
-          listItems = state.articles.slice(stackCount + devCount);
-          const devHeadStr = isCategory ? `LATEST IN ${esc(route.toUpperCase())}` : 'DEVELOPING IN LATEST';
-          const asideMarkup = devCount ? `<aside class="hero-card developing"><div class="dev-head"><b>${devHeadStr}</b><a data-route="Latest">View all →</a></div>${developingHTML(developingItems)}</aside>` : '';
-          stackHtml = `<section class="hero">${renderStack()}${asideMarkup}</section>`;
+        if (window.scrollY > 180) {
+          state.pendingArticles = { route, articles: newArticles };
+          showNewStoriesPill();
+          return;
         }
-        const stackContainer = host.querySelector('.route-stack-container');
-        if (stackContainer) stackContainer.innerHTML = stackHtml;
-        const latestCard = host.querySelector('.latest-card');
-        if (latestCard) latestCard.innerHTML = articleRows(listItems);
-        bindStackControls();
-        wireDynamicInteractions();
+        applyArticleStreamUpdate(route, newArticles);
       }
     } catch (_) {}
   }
 
+  function applyArticleStreamUpdate(route, newArticles) {
+    state.articles = newArticles;
+    const host = $('mainView');
+    if (!host) return;
+    const total = state.articles.length;
+    const stackCount = Math.min(10, Math.max(5, total >= 14 ? 10 : total >= 9 ? total - 4 : total));
+    const devCount = total >= stackCount + 4 ? 4 : 0;
+    let stackHtml = '';
+    let listItems = state.articles;
+    if (total >= 5) {
+      const isCategory = !['Latest'].includes(route);
+      const developingItems = devCount ? state.articles.slice(stackCount, stackCount + devCount) : [];
+      listItems = state.articles.slice(stackCount + devCount);
+      const devHeadStr = isCategory ? `LATEST IN ${esc(route.toUpperCase())}` : 'DEVELOPING IN LATEST';
+      const asideMarkup = devCount ? `<aside class="hero-card developing"><div class="dev-head"><b>${devHeadStr}</b><a data-route="Latest">View all →</a></div>${developingHTML(developingItems)}</aside>` : '';
+      stackHtml = `<section class="hero">${renderStack()}${asideMarkup}</section>`;
+    }
+    const stackContainer = host.querySelector('.route-stack-container');
+    if (stackContainer) stackContainer.innerHTML = stackHtml;
+    const latestCard = host.querySelector('.latest-card');
+    if (latestCard) latestCard.innerHTML = articleRows(listItems);
+    bindStackControls();
+    wireDynamicInteractions();
+  }
+
   async function refreshBootstrap(forceRender = false) {
+    const prevLeadId = String(state.bootstrap?.home?.lead?.id || '');
+    const prevLatestId = String(state.bootstrap?.latest?.[0]?.id || state.bootstrap?.home?.latest?.[0]?.id || '');
+    const prevRev = state.bootstrap?.revision || 0;
     try {
-      const bootstrapPromise = getJSON('/api/bootstrap', { timeout: 9000 }).then(d => {
-        state.bootstrap = d;
-        if (d?.market) renderMarkets(d.market);
-        renderBanner();
-        return d;
-      });
       const followPromise = state.followUp
         ? Promise.resolve(state.followUp)
         : getJSON(`/api/follow-up?session=${encodeURIComponent(followSession())}`).catch(() => null).then(follow => {
-          if (follow) state.followUp = follow;
+          if (follow) {
+            state.followUp = follow;
+            const fuHost = document.querySelector('.followup-section');
+            if (fuHost && state.route === 'Home') {
+              const grid = fuHost.querySelector('.changed-grid');
+              if (grid) grid.outerHTML = renderFollowUpPreview();
+            }
+          }
           return follow;
         });
-      const [d, follow] = await Promise.all([bootstrapPromise, followPromise]);
+
+      const d = await getJSON('/api/bootstrap?compact=1', { timeout: 9000 });
+      if (d?.warming_up && state.bootstrap?.ready) {
+        return;
+      }
+      state.bootstrap = d;
+      if (d?.ready) {
+        try { localStorage.setItem('aetheria-cached-bootstrap', JSON.stringify(d)); } catch (_) {}
+        syncLiveNotifications(d);
+      }
       if (d?.market) renderMarkets(d.market);
       renderBanner();
       if (d?.warming_up && state.route === 'Home') {
         $('mainView').innerHTML = `<section class="route-page"><div class="section-heading"><div><span class="section-kicker">STARTING AETHERIA</span><h1>Preparing live reporting</h1><p class="route-sub">${d.startup_error ? 'Startup needs attention; see the server console for details.' : 'The local database and current story snapshot are loading.'}</p></div></div><div class="latest-card">${loadingRows('Preparing the live story universe...')}</div></section>`;
         return;
       }
+      if (state.pendingEventDeepLink && d?.ready) {
+        const eid = state.pendingEventDeepLink;
+        state.pendingEventDeepLink = '';
+        setTimeout(() => openStory(eid), 80);
+      }
+      if (state.route === 'Aetheria Read' && (forceRender || !prevRev)) {
+        renderReadPage();
+      }
       if (state.route === 'Home') {
         const isWarmingUpView = $('mainView')?.querySelector('.section-kicker')?.textContent?.includes('STARTING AETHERIA');
-        if (forceRender || isWarmingUpView) await renderRoute();
+        const isSkeletonView = Boolean($('mainView')?.querySelector('[aria-busy="true"]'));
+        const newLeadId = String(d?.home?.lead?.id || '');
+        const newLatestId = String(d?.latest?.[0]?.id || d?.home?.latest?.[0]?.id || '');
+        const hasVisibleStoryChange = prevRev > 0 && ((newLeadId && newLeadId !== prevLeadId) || (newLatestId && newLatestId !== prevLatestId));
+        if (forceRender || isWarmingUpView || isSkeletonView) {
+          await renderRoute();
+        } else if (hasVisibleStoryChange) {
+          const hasOverlay = Boolean(document.querySelector('.story-modal.open, .search-dock.open, .panel-modal.open'));
+          if (window.scrollY > 180 && !hasOverlay) {
+            state.pendingBootstrapRender = true;
+            showNewStoriesPill();
+          } else if (!hasOverlay) {
+            await renderRoute();
+          } else {
+            state.pendingBootstrapRender = true;
+          }
+        }
       } else {
         if (forceRender) {
           await renderRoute();
@@ -1607,6 +2597,7 @@
           refreshArticleStreamSilently(state.route);
         }
       }
+      void followPromise;
     } catch (err) {
       if (!state.bootstrap) {
         $('mainView').innerHTML = '<section class="route-page"><div class="empty-state">Aetheria is waiting for a live engine response. No substitute news has been generated.</div></section>';
@@ -1626,8 +2617,11 @@
       }
     });
     $('appearanceClose')?.addEventListener('click', closeAppearance);
-    $('appearanceBackdrop')?.addEventListener('click', closeAppearance);
-    $('appearanceBackdrop')?.addEventListener('pointerdown', closeAppearance);
+    $('appearanceBackdrop')?.addEventListener('click', () => closeAllPopups());
+    $('appearanceBackdrop')?.addEventListener('pointerdown', () => closeAllPopups());
+    $('storyModal')?.addEventListener('click', (e) => {
+      if (e.target === $('storyModal')) closeStory();
+    });
 
     function setTheme(th) {
       if (!th) return;
@@ -1698,8 +2692,9 @@
 
     let savedTheme = localStorage.getItem('aetheria-theme') || 'newspaper';
     if (savedTheme === 'ember') savedTheme = 'crimson';
-    if (savedTheme === 'nordic') savedTheme = 'teal';
-    const validThemes = ['newspaper', 'paper', 'midnight', 'aurora', 'crimson', 'teal', 'amethyst', 'ember', 'nordic'];
+    if (savedTheme === 'nordic' || savedTheme === 'sage') savedTheme = 'slate';
+    if (savedTheme === 'teal') savedTheme = 'aurora';
+    const validThemes = ['newspaper', 'paper', 'midnight', 'aurora', 'crimson', 'amethyst', 'terracotta', 'slate', 'solarized'];
     if (!validThemes.includes(savedTheme)) {
       savedTheme = 'newspaper';
     }
@@ -1711,6 +2706,37 @@
     setMode(savedMode);
     setScale(savedScale);
     setReadingShield(savedShield);
+
+    const applyReducedMotion = (on) => {
+      const enabled = Boolean(on);
+      document.body.dataset.reducedMotion = enabled ? 'true' : 'false';
+      const el = $('reducedMotionBtn');
+      if (el) {
+        el.classList.toggle('active', enabled);
+        el.setAttribute('aria-checked', enabled ? 'true' : 'false');
+      }
+      try { localStorage.setItem('aetheria-reduced-motion', enabled ? 'true' : 'false'); } catch (_) {}
+    };
+    const applyDensity = (d) => {
+      const val = ['compact', 'balanced', 'comfortable'].includes(d) ? d : 'balanced';
+      document.body.dataset.density = val;
+      document.querySelectorAll('[data-density]').forEach(b => b.classList.toggle('active', b.dataset.density === val));
+      try { localStorage.setItem('aetheria-density', val); } catch (_) {}
+    };
+    const applyFont = (f) => {
+      const val = ['default', 'sans', 'serif'].includes(f) ? f : 'default';
+      document.body.dataset.font = val;
+      document.querySelectorAll('[data-font]').forEach(b => b.classList.toggle('active', b.dataset.font === val));
+      try { localStorage.setItem('aetheria-font', val); } catch (_) {}
+    };
+    $('reducedMotionBtn')?.addEventListener('click', () => {
+      applyReducedMotion(document.body.dataset.reducedMotion !== 'true');
+    });
+    document.querySelectorAll('[data-density]').forEach(b => b.addEventListener('click', () => applyDensity(b.dataset.density)));
+    document.querySelectorAll('[data-font]').forEach(b => b.addEventListener('click', () => applyFont(b.dataset.font)));
+    applyReducedMotion(localStorage.getItem('aetheria-reduced-motion') === 'true');
+    applyDensity(localStorage.getItem('aetheria-density') || 'balanced');
+    applyFont(localStorage.getItem('aetheria-font') || 'default');
   }
 
   function initNavigation() {
@@ -1720,10 +2746,18 @@
           closeAppearance();
         }
       }
+      if ($('notifDrawer')?.classList.contains('open')) {
+        if (!e.target.closest('#notifDrawer') && !e.target.closest('#notifBtn')) {
+          closeNotifDrawer();
+        }
+      }
       if ($('searchDock')?.classList.contains('open')) {
         if (!e.target.closest('#searchDock') && !e.target.closest('#searchBtn')) {
           closeSearchDock();
         }
+      }
+      if (!e.target.closest('.category-panel') && !e.target.closest('[data-category-trigger]')) {
+        closeCategoryPanels();
       }
     });
 
@@ -1736,6 +2770,7 @@
       if (route && !route.dataset.categoryTrigger) { e.preventDefault(); navigate(route.dataset.route); return; }
       if (!e.target.closest('.category-panel')) closeCategoryPanels();
       if (!e.target.closest('#appearancePanel') && !e.target.closest('#themeBtn')) closeAppearance();
+      if (!e.target.closest('#notifDrawer') && !e.target.closest('#notifBtn')) closeNotifDrawer();
       if (!e.target.closest('#searchDock') && !e.target.closest('#searchBtn')) closeSearchDock();
     });
     window.addEventListener('resize', () => { ['top', 'bottom'].forEach(kind => { const p = $(kind === 'top' ? 'topCategoryPanel' : 'bottomCategoryPanel'); const t = document.querySelector(`[data-category-trigger="${kind}"]`); if (p?.classList.contains('open')) positionCategoryPanel(p, t, kind); }); });
@@ -1781,8 +2816,933 @@
     $('marketsLink')?.addEventListener('click', () => navigate('Markets'));
   }
 
+  /* =========================================================
+     PWA, SERVICE WORKER, iOS/ANDROID GUARDRAILS & TOPIC PUSH
+     ========================================================= */
+  function isIOS() {
+    return /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  }
+
+  function isAndroid() {
+    return /Android/i.test(navigator.userAgent);
+  }
+
+  function isStandaloneMode() {
+    return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+      window.navigator.standalone === true;
+  }
+
+  function loadTrackedTopics() {
+    try {
+      const raw = localStorage.getItem('aetheria-tracked-topics');
+      const parsed = raw ? JSON.parse(raw) : [];
+      state.trackedTopics = Array.isArray(parsed) ? parsed.map(String) : [];
+    } catch (_) {
+      state.trackedTopics = [];
+    }
+  }
+
+  function saveTrackedTopics(topics) {
+    state.trackedTopics = Array.from(new Set(topics.map(t => String(t).trim()).filter(Boolean)));
+    try { localStorage.setItem('aetheria-tracked-topics', JSON.stringify(state.trackedTopics)); } catch (_) {}
+  }
+
+  function urlBase64ToUint8Array(base64String) {
+    const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+    const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+    const rawData = window.atob(base64);
+    const outputArray = new Uint8Array(rawData.length);
+    for (let i = 0; i < rawData.length; ++i) outputArray[i] = rawData.charCodeAt(i);
+    return outputArray;
+  }
+
+  const TOPIC_NOTIF_TYPES = {
+    Sports: ['Live Scores', 'Match Progress', 'Key Highlights'],
+    Elections: ['Vote Counts', '% Swings', 'Constituency Updates'],
+    Markets: ['Price Alerts', 'Breaking', 'Closing Bell'],
+    default: ['Breaking', 'Developing', 'Follow-up']
+  };
+
+  function getNotifPrefs() {
+    try {
+      const raw = JSON.parse(localStorage.getItem('aetheria-notif-prefs') || '{}');
+      const frequency = ['frequent', 'moderate', 'less'].includes(raw.frequency) ? raw.frequency : 'moderate';
+      const topicPrefs = (raw.topicPrefs && typeof raw.topicPrefs === 'object') ? raw.topicPrefs : {};
+      const qh = (raw.quietHours && typeof raw.quietHours === 'object') ? raw.quietHours : {};
+      const quietHours = {
+        enabled: Boolean(qh.enabled),
+        start: /^\d{2}:\d{2}$/.test(String(qh.start || '')) ? qh.start : '22:00',
+        end: /^\d{2}:\d{2}$/.test(String(qh.end || '')) ? qh.end : '07:00'
+      };
+      return { frequency, topicPrefs, quietHours };
+    } catch (_) {
+      return { frequency: 'moderate', topicPrefs: {}, quietHours: { enabled: false, start: '22:00', end: '07:00' } };
+    }
+  }
+
+  function saveNotifPrefs(prefs) {
+    try {
+      const qh = (prefs?.quietHours && typeof prefs.quietHours === 'object') ? prefs.quietHours : { enabled: false, start: '22:00', end: '07:00' };
+      localStorage.setItem('aetheria-notif-prefs', JSON.stringify({
+        frequency: ['frequent', 'moderate', 'less'].includes(prefs?.frequency) ? prefs.frequency : 'moderate',
+        topicPrefs: (prefs?.topicPrefs && typeof prefs.topicPrefs === 'object') ? prefs.topicPrefs : {},
+        quietHours: {
+          enabled: Boolean(qh.enabled),
+          start: /^\d{2}:\d{2}$/.test(String(qh.start || '')) ? qh.start : '22:00',
+          end: /^\d{2}:\d{2}$/.test(String(qh.end || '')) ? qh.end : '07:00'
+        }
+      }));
+    } catch (_) {}
+  }
+
+  function isInQuietHours(prefs = getNotifPrefs()) {
+    const qh = prefs?.quietHours;
+    if (!qh?.enabled) return false;
+    const now = new Date();
+    const cur = now.getHours() * 60 + now.getMinutes();
+    const [sh, sm] = String(qh.start || '22:00').split(':').map(Number);
+    const [eh, em] = String(qh.end || '07:00').split(':').map(Number);
+    const startMin = sh * 60 + sm;
+    const endMin = eh * 60 + em;
+    return startMin <= endMin ? (cur >= startMin && cur < endMin) : (cur >= startMin || cur < endMin);
+  }
+
+  function getReadNotifVersions() {
+    try { return JSON.parse(localStorage.getItem('aetheria-read-versions') || '{}') || {}; }
+    catch (_) { return {}; }
+  }
+
+  function markNotifReadVersion(id, at) {
+    if (!id) return;
+    try {
+      const map = getReadNotifVersions();
+      map[String(id)] = Math.max(Number(map[String(id)] || 0), Number(at || 0));
+      localStorage.setItem('aetheria-read-versions', JSON.stringify(map));
+    } catch (_) {}
+  }
+
+  async function syncPushSubscriptionWithServer(sub) {
+    if (!sub) return false;
+    const prefs = getNotifPrefs();
+    try {
+      const res = await fetch('/api/push/subscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify({
+          session: followSession(),
+          subscription: sub.toJSON ? sub.toJSON() : sub,
+          subscribedTopics: state.trackedTopics,
+          frequency: prefs.frequency,
+          topicPrefs: { ...prefs.topicPrefs, __quiet_hours: prefs.quietHours }
+        })
+      }).then(r => r.json());
+      state.pushSubscribed = Boolean(res?.ok);
+      return state.pushSubscribed;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function syncTopicsWithServer() {
+    const prefs = getNotifPrefs();
+    try {
+      let endpoint = '';
+      if (state.swReg?.pushManager) {
+        const sub = await state.swReg.pushManager.getSubscription();
+        if (sub) endpoint = sub.endpoint;
+      }
+      await fetch('/api/push/topics', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify({
+          session: followSession(),
+          endpoint,
+          subscribedTopics: state.trackedTopics,
+          frequency: prefs.frequency,
+          topicPrefs: { ...prefs.topicPrefs, __quiet_hours: prefs.quietHours }
+        })
+      });
+    } catch (_) {}
+  }
+
+  async function enablePriorityPushFromGesture() {
+    if (!window.isSecureContext) {
+      announceAction('Web Push requires HTTPS on mobile. Open Aetheria via your https:// URL.', 'error');
+      return false;
+    }
+    // CRITICAL iOS Guardrail: Web Push only works in standalone Home Screen mode on iOS
+    if (isIOS() && !isStandaloneMode()) {
+      showIOSInstallBanner(true);
+      announceAction('Add Aetheria to your Home Screen first to enable lock-screen alerts.');
+      return false;
+    }
+    if (!('Notification' in window) || !('PushManager' in window) || !('serviceWorker' in navigator)) {
+      announceAction('Push notifications are not supported in this browser.', 'error');
+      return false;
+    }
+    // CRITICAL: Notification.requestPermission() is ONLY called inside an explicit user click gesture
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') {
+      announceAction(perm === 'denied' ? 'Notifications are blocked in browser settings.' : 'Notification permission was not granted.', 'error');
+      refreshTopicAlertUI();
+      return false;
+    }
+    try {
+      const reg = state.swReg || await navigator.serviceWorker.ready;
+      state.swReg = reg;
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        const keyRes = await getJSON('/api/push/vapid-public-key');
+        if (!keyRes?.publicKey) throw new Error('Missing VAPID public key');
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(keyRes.publicKey)
+        });
+      }
+      const ok = await syncPushSubscriptionWithServer(sub);
+      refreshTopicAlertUI();
+      announceAction(ok ? 'Priority alerts enabled for your tracked topics.' : 'Could not save push subscription.', ok ? 'info' : 'error');
+      return ok;
+    } catch (err) {
+      announceAction('Push subscription failed. Ensure HTTPS or localhost is active.', 'error');
+      return false;
+    }
+  }
+
+  async function sendTestPriorityAlert() {
+    try {
+      const reg = state.swReg || await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        const ok = await enablePriorityPushFromGesture();
+        if (!ok) return;
+      }
+      const activeSub = await reg.pushManager.getSubscription();
+      if (!activeSub) return;
+      const res = await fetch('/api/push/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify({ subscription: activeSub.toJSON() })
+      }).then(r => r.json());
+      announceAction(res?.ok ? 'Test alert dispatched.' : 'Test alert failed.', res?.ok ? 'info' : 'error');
+    } catch (_) {
+      announceAction('Unable to dispatch test alert.', 'error');
+    }
+  }
+
+  async function toggleTopicTracking(topic) {
+    const wasEmpty = state.trackedTopics.length === 0;
+    const exists = state.trackedTopics.includes(topic);
+    const next = exists
+      ? state.trackedTopics.filter(t => t !== topic)
+      : [...state.trackedTopics, topic];
+    saveTrackedTopics(next);
+
+    // Instant in-place DOM update (<1ms) without rebuilding the entire card
+    const isNowActive = !exists;
+    document.querySelectorAll(`[data-track-topic="${CSS.escape(topic)}"]`).forEach(btn => {
+      btn.classList.toggle('active', isNowActive);
+      btn.setAttribute('aria-pressed', isNowActive ? 'true' : 'false');
+      const icon = btn.querySelector('i');
+      if (icon) icon.textContent = isNowActive ? '✓' : '+';
+    });
+
+    if (state.topicSyncTimer) clearTimeout(state.topicSyncTimer);
+    if (!exists && wasEmpty && (!('Notification' in window) || Notification.permission !== 'granted')) {
+      announceAction(`Tracking ${topic} for priority alerts.`);
+      await enablePriorityPushFromGesture();
+    } else {
+      state.topicSyncTimer = setTimeout(() => { syncTopicsWithServer(); }, 250);
+    }
+  }
+
+  function renderTopicPriorityPanel() {
+    const permission = ('Notification' in window) ? Notification.permission : 'unsupported';
+    const iosNeedsInstall = isIOS() && !isStandaloneMode();
+    const statusText = iosNeedsInstall
+      ? 'Add to Home Screen on iOS to unlock lock-screen alerts'
+      : permission === 'granted' && state.pushSubscribed
+        ? 'Priority alerts active for tracked topics'
+        : permission === 'denied'
+          ? 'Notifications blocked in browser settings'
+          : 'Tap a topic or enable alerts for instant breaking news';
+
+    const chips = TRACKABLE_TOPICS.map(topic => {
+      const active = state.trackedTopics.includes(topic);
+      return `<button type="button" class="topic-chip ${active ? 'active' : ''}" data-track-topic="${esc(topic)}" aria-pressed="${active ? 'true' : 'false'}"><span>${esc(topic)}</span><i>${active ? '✓' : '+'}</i></button>`;
+    }).join('');
+
+    const actionBtn = permission === 'granted' && state.pushSubscribed
+      ? `<button type="button" class="priority-alert-btn secondary" data-test-push="1">Test Alert</button>`
+      : `<button type="button" class="priority-alert-btn" data-enable-push="1">Enable Priority Alerts</button>`;
+    const prefsBtn = `<button type="button" class="priority-alert-btn secondary" data-open-notif-settings="1">Alert Settings</button>`;
+
+    return `<section class="topic-priority-card" aria-label="Topic priority push alerts"><div class="topic-priority-head"><div><span class="panel-kicker">TOPIC-PRIORITY PUSH</span><h3>Tracked Topics</h3><p class="topic-priority-status">${esc(statusText)}</p></div><div class="topic-priority-actions">${prefsBtn}${actionBtn}</div></div><div class="topic-chip-grid">${chips}</div></section>`;
+  }
+
+  function bindTopicPriorityControls(root = document) {
+    root.querySelectorAll('[data-track-topic]').forEach(btn => {
+      if (btn.dataset.boundTopic) return;
+      btn.dataset.boundTopic = '1';
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        toggleTopicTracking(btn.dataset.trackTopic);
+      });
+    });
+    root.querySelectorAll('[data-enable-push]').forEach(btn => {
+      if (btn.dataset.boundEnablePush) return;
+      btn.dataset.boundEnablePush = '1';
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        enablePriorityPushFromGesture();
+      });
+    });
+    root.querySelectorAll('[data-test-push]').forEach(btn => {
+      if (btn.dataset.boundTestPush) return;
+      btn.dataset.boundTestPush = '1';
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        sendTestPriorityAlert();
+      });
+    });
+    root.querySelectorAll('[data-open-notif-settings]').forEach(btn => {
+      if (btn.dataset.boundOpenNotifSettings) return;
+      btn.dataset.boundOpenNotifSettings = '1';
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        openNotifDrawer('settings');
+      });
+    });
+  }
+
+  function refreshTopicAlertUI() {
+    document.querySelectorAll('#mainView .topic-priority-card').forEach(existing => {
+      const wrapper = document.createElement('div');
+      wrapper.innerHTML = renderTopicPriorityPanel();
+      const fresh = wrapper.firstElementChild;
+      existing.replaceWith(fresh);
+      bindTopicPriorityControls(fresh);
+    });
+    if ($('notifDrawer')?.classList.contains('open')) {
+      renderNotifDrawer();
+    }
+  }
+
+  function showNewStoriesPill() {
+    const pill = $('newStoriesPill');
+    if (!pill) return;
+    pill.hidden = false;
+    pill.classList.add('visible');
+  }
+
+  function hideNewStoriesPill() {
+    const pill = $('newStoriesPill');
+    if (!pill) return;
+    pill.classList.remove('visible');
+    pill.hidden = true;
+  }
+
+  function showIOSInstallBanner(force = false) {
+    const banner = $('pwaInstallBanner');
+    if (!banner) return;
+    if (!force) {
+      try { if (localStorage.getItem('aetheria-ios-install-dismissed') === '1') return; } catch (_) {}
+    }
+    const msg = $('pwaInstallMsg');
+    const installBtn = $('pwaInstallAction');
+    if (!window.isSecureContext) {
+      if (msg) {
+        msg.innerHTML = 'Lock-screen alerts &amp; Home Screen install require <strong>HTTPS</strong>. Open via your <strong>https://</strong> / Tailscale link.';
+      }
+      if (installBtn) installBtn.hidden = true;
+    } else {
+      if (msg) {
+        msg.innerHTML = 'In <strong>Safari’s bottom bar</strong>, tap <strong>Share</strong> → <strong>Add to Home Screen</strong> for lock-screen alerts.';
+      }
+      if (installBtn) {
+        if (typeof navigator.share === 'function') {
+          installBtn.textContent = 'Share';
+          installBtn.hidden = false;
+        } else {
+          installBtn.hidden = true;
+        }
+      }
+    }
+    banner.hidden = false;
+    banner.classList.add('visible');
+    if (!force) {
+      if (state.installDismissTimer) clearTimeout(state.installDismissTimer);
+      state.installDismissTimer = setTimeout(() => {
+        banner.classList.remove('visible');
+        banner.hidden = true;
+      }, 8000);
+    }
+  }
+
+  function showAndroidInstallBanner() {
+    const banner = $('pwaInstallBanner');
+    const msg = $('pwaInstallMsg');
+    const installBtn = $('pwaInstallAction');
+    if (!banner) return;
+    if (state.deferredInstallPrompt) {
+      if (msg) msg.textContent = 'Install Aetheria for instant offline access and breaking topic alerts.';
+      if (installBtn) installBtn.hidden = false;
+    } else {
+      if (msg) msg.innerHTML = 'Install Aetheria as an app: tap your browser’s <strong>⋮ menu</strong> and choose <strong>Add to Home screen</strong> or <strong>Install app</strong>.';
+      if (installBtn) installBtn.hidden = true;
+    }
+    banner.hidden = false;
+    banner.classList.add('visible');
+    if (state.installDismissTimer) clearTimeout(state.installDismissTimer);
+    state.installDismissTimer = setTimeout(() => {
+      banner.classList.remove('visible');
+      banner.hidden = true;
+    }, 8000);
+  }
+
+  function initPWA() {
+    loadTrackedTopics();
+    refreshTopicAlertUI();
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js', { scope: '/' }).then(async (reg) => {
+        state.swReg = reg;
+        if (reg.pushManager) {
+          const sub = await reg.pushManager.getSubscription();
+          if (sub) {
+            state.pushSubscribed = true;
+            syncPushSubscriptionWithServer(sub);
+            refreshTopicAlertUI();
+          }
+        }
+      }).catch(() => {});
+
+      navigator.serviceWorker.addEventListener('message', (event) => {
+        if (event.data?.type === 'AETHERIA_DEEP_LINK') {
+          const eid = event.data?.data?.event_id;
+          if (eid) openStory(eid);
+          else navigate('Home');
+        }
+      });
+    }
+
+    if (window.__aetheriaInstallPrompt) {
+      state.deferredInstallPrompt = window.__aetheriaInstallPrompt;
+    }
+    if (!isStandaloneMode()) {
+      const settingsInstall = $('settingsInstallBtn');
+      if (settingsInstall) settingsInstall.hidden = false;
+    }
+
+    if (isIOS() && !isStandaloneMode()) {
+      setTimeout(() => showIOSInstallBanner(false), 600);
+    } else if ((isAndroid() || state.deferredInstallPrompt) && !isStandaloneMode()) {
+      setTimeout(() => {
+        try {
+          if (localStorage.getItem('aetheria-android-install-dismissed') !== '1') {
+            showAndroidInstallBanner();
+          }
+        } catch (_) {
+          showAndroidInstallBanner();
+        }
+      }, 1500);
+    }
+
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      state.deferredInstallPrompt = e;
+      window.__aetheriaInstallPrompt = e;
+      const settingsInstall = $('settingsInstallBtn');
+      if (settingsInstall) settingsInstall.hidden = false;
+      try {
+        if (localStorage.getItem('aetheria-android-install-dismissed') !== '1') {
+          showAndroidInstallBanner();
+        }
+      } catch (_) {
+        showAndroidInstallBanner();
+      }
+    });
+
+    const triggerInstall = async () => {
+      if (state.deferredInstallPrompt) {
+        state.deferredInstallPrompt.prompt();
+        try { await state.deferredInstallPrompt.userChoice; } catch (_) {}
+        state.deferredInstallPrompt = null;
+        window.__aetheriaInstallPrompt = null;
+        const banner = $('pwaInstallBanner');
+        if (banner) { banner.classList.remove('visible'); banner.hidden = true; }
+        const settingsInstall = $('settingsInstallBtn');
+        if (settingsInstall) settingsInstall.hidden = true;
+        return;
+      }
+      if (isIOS()) {
+        if (window.isSecureContext && typeof navigator.share === 'function') {
+          try { await navigator.share({ title: document.title || 'Aetheria', url: location.href }); } catch (_) {}
+        } else {
+          showIOSInstallBanner(true);
+        }
+        return;
+      }
+      showAndroidInstallBanner();
+    };
+
+    $('pwaInstallAction')?.addEventListener('click', triggerInstall);
+    $('pwaInstallBanner')?.querySelector('.pwa-install-icon')?.addEventListener('click', triggerInstall);
+    $('settingsInstallBtn')?.addEventListener('click', triggerInstall);
+    $('pwaInstallDismiss')?.addEventListener('click', () => {
+      const banner = $('pwaInstallBanner');
+      if (banner) { banner.classList.remove('visible'); banner.hidden = true; }
+      try {
+        if (isIOS()) localStorage.setItem('aetheria-ios-install-dismissed', '1');
+        else localStorage.setItem('aetheria-android-install-dismissed', '1');
+      } catch (_) {}
+    });
+
+    window.addEventListener('scroll', () => {
+      if (window.scrollY <= 120 && (state.pendingBootstrapRender || state.pendingArticles)) {
+        hideNewStoriesPill();
+      }
+    }, { passive: true });
+
+    $('newStoriesPill')?.addEventListener('click', async () => {
+      hideNewStoriesPill();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (state.pendingBootstrapRender || state.route === 'Home') {
+        state.pendingBootstrapRender = false;
+        await refreshBootstrap(true);
+      } else if (state.pendingArticles && state.pendingArticles.route === state.route) {
+        const { route, articles } = state.pendingArticles;
+        state.pendingArticles = null;
+        applyArticleStreamUpdate(route, articles);
+      } else {
+        await renderRoute();
+      }
+    });
+  }
+
+  function getReadNotifIds() {
+    try { return new Set(JSON.parse(localStorage.getItem('aetheria-read-notifs') || '[]')); }
+    catch (_) { return new Set(); }
+  }
+
+  function saveReadNotifIds(set) {
+    try { localStorage.setItem('aetheria-read-notifs', JSON.stringify([...set].slice(-120))); } catch (_) {}
+  }
+
+  function buildLiveAlertFeed(boot = state.bootstrap) {
+    const h = boot?.home || {};
+    const tracked = new Set((state.trackedTopics || []).map(t => t.toLowerCase()));
+    const seen = new Set();
+    const out = [];
+    const electionRe = /\b(election|voting|ballot|constituency|poll\s+result|exit\s+poll|vote\s+count|referendum|seat\s+tally)\b/i;
+    const sportsLiveRe = /\b(live\s+score|vs\.?|match|innings|wicket|goal|half-time|full-time|set\s+\d|quarter|overtime|championship|tournament)\b/i;
+    const add = (ev, kind, tagLabel) => {
+      const id = String(ev?.id || ev?.event_id || '');
+      if (!id || seen.has(id) || !ev?.title) return;
+      seen.add(id);
+      const topic = String(ev.topic || 'World');
+      const text = `${ev.title} ${ev.what_changed || ''} ${ev.description || ''}`;
+      const isElection = topic.toLowerCase() === 'elections' || electionRe.test(text);
+      const isSportsLive = topic.toLowerCase() === 'sports' || sportsLiveRe.test(text);
+      const isTracked = tracked.has(topic.toLowerCase()) ||
+        (topic === 'Markets' && tracked.has('market')) ||
+        (topic === 'Geopolitics' && tracked.has('geopolitical')) ||
+        (isElection && tracked.has('elections'));
+      const badgeTopic = isElection ? 'ELECTIONS' : topic.toUpperCase();
+      const prefix = isTracked ? 'TRACKED' : isElection ? 'RESULTS' : isSportsLive ? 'LIVE SCORE' : tagLabel;
+      out.push({
+        id,
+        title: ev.title,
+        topic,
+        sub: ev.what_changed || ev.description || `${ev.latest_domain || ev.domain || 'Aetheria'} · ${ev.source_count || 1} source(s)`,
+        at: Number(ev.latest_published || ev.last_seen || ev.published || 0),
+        isBreaking: kind === 'breaking',
+        isSportsLive,
+        isElection,
+        isTracked,
+        tag: `${prefix} · ${badgeTopic}`
+      });
+    };
+    (h.flash || []).forEach(e => add(e, 'breaking', 'FLASH'));
+    (h.emerging || []).forEach(e => add(e, 'breaking', 'DEVELOPING'));
+    (state.followUp?.active || []).forEach(e => add(e, 'tracked', 'FOLLOW-UP'));
+    (h.important || []).forEach(e => add(e, 'important', 'IMPORTANT'));
+    (boot?.latest || []).slice(0, 12).forEach(e => add(e, 'latest', 'LIVE'));
+    out.sort((a, b) => (b.isBreaking - a.isBreaking) || (b.isTracked - a.isTracked) || (b.at - a.at));
+    return out.slice(0, 30);
+  }
+
+  function syncLiveNotifications(boot) {
+    const items = buildLiveAlertFeed(boot);
+    state.liveAlerts = items;
+    const readSet = getReadNotifIds();
+    const unreadCount = items.filter(x => !readSet.has(x.id)).length;
+    const badge = $('notifBadge');
+    if (badge) {
+      badge.textContent = unreadCount > 9 ? '9+' : String(unreadCount);
+      badge.hidden = unreadCount === 0;
+    }
+    if (!state.seenToastIds) {
+      state.seenToastIds = new Set(items.map(x => x.id));
+    } else {
+      const quiet = isInQuietHours();
+      const versions = getReadNotifVersions();
+      for (const item of items) {
+        const lastReadAt = Number(versions[item.id] || 0);
+        const alreadyReadNoNewUpdate = readSet.has(item.id) && Number(item.at || 0) <= lastReadAt;
+        if (!quiet && !alreadyReadNoNewUpdate && !state.seenToastIds.has(item.id) && (item.isBreaking || item.isTracked)) {
+          state.seenToastIds.add(item.id);
+          pushIntelligenceToast({
+            kind: item.isBreaking ? 'breaking' : 'info',
+            kicker: item.tag,
+            title: item.title,
+            body: item.sub,
+            eventId: item.id,
+            ttl: 6000
+          });
+          break;
+        }
+        state.seenToastIds.add(item.id);
+      }
+    }
+    if ($('notifDrawer')?.classList.contains('open')) renderNotifDrawer();
+  }
+
+  function renderNotifSettings() {
+    const host = $('notifSettingsView');
+    if (!host) return;
+    const prefs = getNotifPrefs();
+    const freqCards = [
+      { id: 'frequent', label: 'Frequent', sub: 'Instant' },
+      { id: 'moderate', label: 'Moderate', sub: '5m cooldown' },
+      { id: 'less', label: 'Less', sub: '1 hr digest' }
+    ].map(f => `<button type="button" class="notif-freq-btn ${prefs.frequency === f.id ? 'active' : ''}" data-global-freq="${f.id}"><div>${f.label}</div><small style="font-weight:500;opacity:.75;font-size:9.5px">${f.sub}</small></button>`).join('');
+
+    const topicRows = TRACKABLE_TOPICS.map(topic => {
+      const enabled = state.trackedTopics.includes(topic);
+      const tPref = prefs.topicPrefs[topic] || {};
+      const tFreq = tPref.frequency || 'inherit';
+      const allowedTypes = TOPIC_NOTIF_TYPES[topic] || TOPIC_NOTIF_TYPES.default;
+      const activeTypes = Array.isArray(tPref.types) && tPref.types.length ? tPref.types : allowedTypes;
+      const typeChips = allowedTypes.map(typeLabel => {
+        const isOn = activeTypes.includes(typeLabel);
+        return `<button type="button" class="notif-type-chip ${isOn ? 'active' : ''}" data-topic-type="${esc(topic)}" data-type-label="${esc(typeLabel)}">${esc(typeLabel)}</button>`;
+      }).join('');
+      const freqOpts = [
+        { id: 'inherit', label: 'Global' },
+        { id: 'frequent', label: 'Frequent' },
+        { id: 'moderate', label: 'Moderate' },
+        { id: 'less', label: 'Less' }
+      ].map(o => `<option value="${o.id}" ${tFreq === o.id ? 'selected' : ''}>${o.label}</option>`).join('');
+      const hint = topic === 'Sports'
+        ? 'Live scores & highlights'
+        : topic === 'Elections'
+          ? 'Vote counts & constituencies'
+          : topic === 'Markets'
+            ? 'Indices, bullion & FX'
+            : 'Breaking & developing';
+      return `<div class="notif-topic-pref-row ${enabled ? 'active' : ''}">
+        <div class="notif-topic-pref-head">
+          <div class="notif-topic-pref-title">
+            <strong>${esc(topic)}</strong>
+            <small>${esc(hint)}</small>
+          </div>
+          <div class="notif-topic-pref-right">
+            ${enabled ? `<select aria-label="${esc(topic)} update frequency" data-topic-freq="${esc(topic)}">${freqOpts}</select>` : ''}
+            <button type="button" class="notif-track-pill ${enabled ? 'active' : ''}" data-notif-track-topic="${esc(topic)}" aria-pressed="${enabled ? 'true' : 'false'}">${enabled ? '✓ Tracking' : '+ Track'}</button>
+          </div>
+        </div>
+        ${enabled ? `<div class="notif-topic-types">${typeChips}</div>` : ''}
+      </div>`;
+    }).join('');
+
+    const perm = ('Notification' in window) ? Notification.permission : 'unsupported';
+    const pushStatus = !window.isSecureContext
+      ? 'Web Push requires HTTPS on mobile (open via https://).'
+      : isIOS() && !isStandaloneMode()
+      ? 'Add Aetheria to your Home Screen on iOS to unlock lock-screen push.'
+      : perm === 'granted' && state.pushSubscribed
+        ? 'Web Push is active on this device.'
+        : perm === 'denied'
+          ? 'Notifications are blocked in your browser settings.'
+          : 'Enable Web Push to receive background lock-screen alerts.';
+    const pushBtn = !window.isSecureContext
+      ? ''
+      : perm === 'granted' && state.pushSubscribed
+      ? '<button type="button" class="market-mini-btn" id="settingsTestPush">Test Alert</button>'
+      : '<button type="button" class="market-mini-btn" id="settingsEnablePush">Enable Push</button>';
+
+    host.innerHTML = `<div class="notif-settings-wrap">
+      <div class="notif-push-bar"><span>${esc(pushStatus)}</span>${pushBtn}</div>
+      <div class="notif-freq-card">
+        <strong>GLOBAL DISPATCH FREQUENCY</strong>
+        <div class="notif-freq-group">${freqCards}</div>
+      </div>
+      <div class="notif-quiet-row">
+        <div class="notif-quiet-top">
+          <div class="notif-topic-pref-title"><strong>Quiet Hours (DND)</strong><small>Mute pop-up alerts during scheduled hours</small></div>
+          <button type="button" class="comfort-toggle ${prefs.quietHours?.enabled ? 'active' : ''}" id="notifQuietToggle" role="switch" aria-checked="${prefs.quietHours?.enabled ? 'true' : 'false'}" aria-label="Toggle quiet hours"><span class="comfort-knob"></span></button>
+        </div>
+        <div class="notif-quiet-times">
+          <span>From</span><input type="time" id="notifQuietStart" value="${esc(prefs.quietHours?.start || '22:00')}" aria-label="Quiet hours start">
+          <span>to</span><input type="time" id="notifQuietEnd" value="${esc(prefs.quietHours?.end || '07:00')}" aria-label="Quiet hours end">
+        </div>
+      </div>
+      <div class="notif-settings-kicker">TRACKED TOPICS &amp; ALERT TYPES (${state.trackedTopics.length} ACTIVE)</div>
+      <div class="notif-topic-pref-list">${topicRows}</div>
+      ${!isStandaloneMode() ? '<button type="button" id="settingsInstallBtn" class="priority-alert-btn" style="width:100%;margin-top:4px;">Install Aetheria</button>' : ''}
+    </div>`;
+    host.querySelector('#settingsInstallBtn')?.addEventListener('click', () => {
+      if (state.deferredInstallPrompt) {
+        state.deferredInstallPrompt.prompt();
+      } else if (isIOS()) {
+        showIOSInstallBanner(true);
+      } else {
+        showAndroidInstallBanner();
+      }
+    });
+
+    host.querySelector('#notifQuietToggle')?.addEventListener('click', (e) => {
+      const btn = e.currentTarget;
+      const next = getNotifPrefs();
+      const enabled = !btn.classList.contains('active');
+      btn.classList.toggle('active', enabled);
+      btn.setAttribute('aria-checked', enabled ? 'true' : 'false');
+      next.quietHours = { ...(next.quietHours || {}), enabled };
+      saveNotifPrefs(next);
+      syncTopicsWithServer();
+    });
+    host.querySelector('#notifQuietStart')?.addEventListener('change', (e) => {
+      const next = getNotifPrefs();
+      next.quietHours = { ...(next.quietHours || {}), start: e.target.value || '22:00' };
+      saveNotifPrefs(next);
+      syncTopicsWithServer();
+    });
+    host.querySelector('#notifQuietEnd')?.addEventListener('change', (e) => {
+      const next = getNotifPrefs();
+      next.quietHours = { ...(next.quietHours || {}), end: e.target.value || '07:00' };
+      saveNotifPrefs(next);
+      syncTopicsWithServer();
+    });
+
+    host.querySelector('#settingsEnablePush')?.addEventListener('click', enablePriorityPushFromGesture);
+    host.querySelector('#settingsTestPush')?.addEventListener('click', sendTestPriorityAlert);
+    host.querySelectorAll('[data-global-freq]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const next = getNotifPrefs();
+        next.frequency = btn.dataset.globalFreq;
+        saveNotifPrefs(next);
+        renderNotifSettings();
+        syncTopicsWithServer();
+      });
+    });
+    host.querySelectorAll('[data-notif-track-topic]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        await toggleTopicTracking(btn.dataset.notifTrackTopic);
+        renderNotifSettings();
+      });
+    });
+    host.querySelectorAll('[data-topic-freq]').forEach(sel => {
+      sel.addEventListener('change', () => {
+        const topic = sel.dataset.topicFreq;
+        const next = getNotifPrefs();
+        const cur = next.topicPrefs[topic] || {};
+        next.topicPrefs[topic] = { ...cur, enabled: true, frequency: sel.value };
+        saveNotifPrefs(next);
+        syncTopicsWithServer();
+      });
+    });
+    host.querySelectorAll('[data-topic-type]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const topic = btn.dataset.topicType;
+        const label = btn.dataset.typeLabel;
+        const allowed = TOPIC_NOTIF_TYPES[topic] || TOPIC_NOTIF_TYPES.default;
+        const next = getNotifPrefs();
+        const cur = next.topicPrefs[topic] || {};
+        const curTypes = Array.isArray(cur.types) && cur.types.length ? [...cur.types] : [...allowed];
+        const idx = curTypes.indexOf(label);
+        if (idx >= 0) {
+          if (curTypes.length > 1) curTypes.splice(idx, 1);
+        } else {
+          curTypes.push(label);
+        }
+        next.topicPrefs[topic] = { ...cur, enabled: true, types: curTypes };
+        saveNotifPrefs(next);
+        renderNotifSettings();
+        syncTopicsWithServer();
+      });
+    });
+  }
+
+  function openNotifDrawer(view = 'feed') {
+    const drawer = $('notifDrawer');
+    if (!drawer) return;
+    state.notifView = view === 'settings' ? 'settings' : 'feed';
+    closeAllPopups('notif');
+    syncLiveNotifications(state.bootstrap);
+    renderNotifDrawer();
+    drawer.classList.add('open');
+    drawer.setAttribute('aria-hidden', 'false');
+    $('notifBtn')?.setAttribute('aria-expanded', 'true');
+    $('appearanceBackdrop')?.classList.add('open');
+    $('appearanceBackdrop')?.setAttribute('aria-hidden', 'false');
+  }
+
+  function renderNotifDrawer() {
+    const view = state.notifView || 'feed';
+    document.querySelectorAll('[data-notif-view]').forEach(t => t.classList.toggle('active', t.dataset.notifView === view));
+    const feedView = $('notifFeedView');
+    const settingsView = $('notifSettingsView');
+    if (feedView) feedView.hidden = view !== 'feed';
+    if (settingsView) settingsView.hidden = view !== 'settings';
+    if (view === 'settings') {
+      renderNotifSettings();
+      return;
+    }
+    const listHost = $('notifList');
+    const pushBar = $('notifPushBar');
+    if (!listHost) return;
+    const filter = state.notifFilter || 'all';
+    const items = (state.liveAlerts || []).filter(x => {
+      if (filter === 'tracked') return x.isTracked;
+      if (filter === 'breaking') return x.isBreaking;
+      if (filter === 'sports') return x.isSportsLive;
+      if (filter === 'elections') return x.isElection;
+      return true;
+    });
+    const readSet = getReadNotifIds();
+    if (pushBar) {
+      const perm = ('Notification' in window) ? Notification.permission : 'unsupported';
+      const status = !window.isSecureContext
+        ? 'Web Push requires HTTPS on mobile'
+        : perm === 'granted' && state.pushSubscribed
+          ? 'Lock-screen push active'
+          : isIOS() && !isStandaloneMode()
+            ? 'Add to Home Screen for iOS push'
+            : 'Enable lock-screen topic alerts';
+      const btn = !window.isSecureContext
+        ? ''
+        : perm === 'granted' && state.pushSubscribed
+          ? '<button type="button" class="market-mini-btn" id="drawerTestPush">Test</button>'
+          : '<button type="button" class="market-mini-btn" id="drawerEnablePush">Enable Push</button>';
+      pushBar.innerHTML = `<span>${esc(status)}</span>${btn}`;
+      pushBar.querySelector('#drawerEnablePush')?.addEventListener('click', enablePriorityPushFromGesture);
+      pushBar.querySelector('#drawerTestPush')?.addEventListener('click', sendTestPriorityAlert);
+    }
+    const briefingSource = (state.liveAlerts || []).filter(x => x.isTracked || x.isBreaking).slice(0, 3);
+    const briefingText = briefingSource.length
+      ? briefingSource.map((b, i) => `${i + 1}. ${b.title}`).join(' ')
+      : '';
+    const latestBriefAt = briefingSource.reduce((mx, b) => Math.max(mx, Number(b.at || 0)), 0);
+    const briefingStamp = latestBriefAt ? `Updated ${formatAge(latestBriefAt)}` : (state.bootstrap?.ready ? 'Monitoring live sources' : 'Live data currently unavailable');
+    const briefingCard = `<div class="notif-briefing-card">
+      <div class="notif-briefing-head">
+        <strong>✦ PERSONALIZED BRIEFING · ${esc(briefingStamp)}</strong>
+        ${briefingSource.length ? `<button type="button" class="read-audio-btn" id="drawerAudioBriefBtn">${AUDIO_SVG_LISTEN}<span>Listen</span></button>` : ''}
+      </div>
+      <p class="notif-briefing-body">${esc(briefingSource.length ? briefingSource.map(b => b.title).join(' · ') : (state.bootstrap?.ready ? 'No active breaking or tracked-topic developments in the current snapshot.' : 'Live data currently unavailable.'))}</p>
+    </div>`;
+
+    let clearedSet = new Set();
+    try { clearedSet = new Set(JSON.parse(localStorage.getItem('aetheria-cleared-notifs') || '[]')); } catch (_) {}
+    const visibleItems = items.filter(x => !clearedSet.has(x.id));
+
+    listHost.innerHTML = briefingCard + (visibleItems.length ? visibleItems.map(x => {
+      const unread = !readSet.has(x.id);
+      return `<div class="notif-card-wrap"><button type="button" class="notif-card ${unread ? 'unread' : ''} ${x.isBreaking ? 'breaking' : ''}" data-notif-open="${esc(x.id)}">
+        <div class="notif-card-meta"><span class="notif-card-tag">${esc(x.tag)}</span><span>${esc(x.at ? formatAge(x.at) : 'Live')}</span></div>
+        <div class="notif-card-title">${esc(x.title)}</div>
+        <div class="notif-card-sub">${esc(x.sub)}</div>
+      </button><button type="button" class="notif-clear-one" data-notif-clear="${esc(x.id)}" aria-label="Clear notification" title="Clear">×</button></div>`;
+    }).join('') : '<div class="empty-state">No alerts in this filter.</div>');
+    listHost.querySelector('#drawerAudioBriefBtn')?.addEventListener('click', (ev) => {
+      toggleSpeech(briefingText, ev.currentTarget, 'Personalized Briefing', 'Listen');
+    });
+    listHost.querySelectorAll('[data-notif-clear]').forEach(btn => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const cid = btn.dataset.notifClear;
+        clearedSet.add(cid);
+        try { localStorage.setItem('aetheria-cleared-notifs', JSON.stringify([...clearedSet].slice(-200))); } catch (_) {}
+        const rs = getReadNotifIds();
+        rs.add(cid);
+        saveReadNotifIds(rs);
+        syncLiveNotifications(state.bootstrap);
+        renderNotifDrawer();
+      });
+    });
+    listHost.querySelectorAll('[data-notif-open]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.notifOpen;
+        const rs = getReadNotifIds();
+        rs.add(id);
+        saveReadNotifIds(rs);
+        closeNotifDrawer();
+        syncLiveNotifications(state.bootstrap);
+        openStory(id);
+      });
+    });
+  }
+
+  function initNotificationsAndStream() {
+    $('notifBtn')?.addEventListener('click', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const drawer = $('notifDrawer');
+      if (drawer?.classList.contains('open')) closeNotifDrawer();
+      else openNotifDrawer('feed');
+    });
+    document.querySelectorAll('[data-notif-view]').forEach(tab => {
+      tab.addEventListener('click', () => {
+        state.notifView = tab.dataset.notifView === 'settings' ? 'settings' : 'feed';
+        renderNotifDrawer();
+      });
+    });
+    $('notifClose')?.addEventListener('click', closeNotifDrawer);
+    $('notifMarkReadBtn')?.addEventListener('click', () => {
+      const confirmBar = $('notifClearConfirm');
+      if (confirmBar) confirmBar.hidden = false;
+    });
+    $('notifClearConfirmNo')?.addEventListener('click', () => {
+      const confirmBar = $('notifClearConfirm');
+      if (confirmBar) confirmBar.hidden = true;
+    });
+    $('notifClearConfirmYes')?.addEventListener('click', () => {
+      const confirmBar = $('notifClearConfirm');
+      if (confirmBar) confirmBar.hidden = true;
+      const rs = getReadNotifIds();
+      let cs = new Set();
+      try { cs = new Set(JSON.parse(localStorage.getItem('aetheria-cleared-notifs') || '[]')); } catch (_) {}
+      (state.liveAlerts || []).forEach(x => { rs.add(x.id); cs.add(x.id); });
+      saveReadNotifIds(rs);
+      try { localStorage.setItem('aetheria-cleared-notifs', JSON.stringify([...cs].slice(-200))); } catch (_) {}
+      syncLiveNotifications(state.bootstrap);
+      renderNotifDrawer();
+    });
+    document.querySelectorAll('[data-notif-filter]').forEach(tab => {
+      tab.addEventListener('click', () => {
+        state.notifFilter = tab.dataset.notifFilter;
+        document.querySelectorAll('[data-notif-filter]').forEach(t => t.classList.toggle('active', t === tab));
+        renderNotifDrawer();
+      });
+    });
+    if ('EventSource' in window) {
+      try {
+        const es = new EventSource('/api/stream');
+        es.addEventListener('snapshot', (ev) => {
+          try {
+            const meta = JSON.parse(ev.data || '{}');
+            if (meta.revision && (!state.bootstrap?.ready || meta.revision > (state.bootstrap?.revision || 0))) {
+              refreshBootstrap(false);
+            }
+          } catch (_) {}
+        });
+      } catch (_) {}
+    }
+  }
+
   function init() {
-    initAppearance(); initNavigation();
+    initAppearance(); initNavigation(); initPWA(); initNotificationsAndStream();
     try {
       const cached = localStorage.getItem('aetheria-cached-markets');
       if (cached) {
@@ -1798,14 +3758,32 @@
     } catch (_) {
       renderMarketSkeleton();
     }
-    const initial = decodeURIComponent(location.hash.replace(/^#/, '') || 'Home');
-    state.route = ROUTES.includes(initial) ? initial : 'Home';
+    const rawHash = decodeURIComponent(location.hash.replace(/^#/, '') || 'Home');
+    const [hashRoute, hashQuery] = rawHash.split('?');
+    if (hashQuery) {
+      const qp = new URLSearchParams(hashQuery);
+      state.pendingEventDeepLink = qp.get('event') || '';
+    }
+    state.route = ROUTES.includes(hashRoute) ? hashRoute : 'Home';
+    try {
+      const cachedBoot = localStorage.getItem('aetheria-cached-bootstrap');
+      if (cachedBoot) {
+        const parsedBoot = JSON.parse(cachedBoot);
+        if (parsedBoot?.ready) {
+          state.bootstrap = parsedBoot;
+          if (parsedBoot?.market) renderMarkets(parsedBoot.market);
+          renderBanner();
+        }
+      }
+    } catch (_) {}
+    renderRoute();
     refreshBootstrap(true);
     state.refreshTimer = setInterval(() => {
       refreshBootstrap(false);
       if (state.bootstrap?.ready) { clearInterval(state.refreshTimer); state.refreshTimer = setInterval(() => refreshBootstrap(false), 10000); }
     }, 1000);
     setInterval(() => { if (state.route !== 'Home') return; renderBanner(); }, 15000);
+    setInterval(() => { if (state.route === 'Markets') refreshLiveMarketNow(); }, 15000);
   }
   init();
 })();

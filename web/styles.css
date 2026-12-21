@@ -2259,10 +2259,9 @@ body{font:14.5px/1.5 'Inter',ui-sans-serif,system-ui,-apple-system,BlinkMacSyste
   .future-text h3:lang(hi),
   [lang="hi"] .future-text h3,
   [lang="hi"] h3 {
-    line-height: 1.48 !important;
-    padding-top: 5px !important;
-    padding-bottom: 4px !important;
-    overflow: visible !important;
+    line-height: 1.42 !important;
+    word-break: normal !important;
+    overflow-wrap: anywhere !important;
   }
 }
 
@@ -2278,6 +2277,77 @@ body{font:14.5px/1.5 'Inter',ui-sans-serif,system-ui,-apple-system,BlinkMacSyste
 .story-title[lang="hi"],
 .hero-feature .story-title:lang(hi),
 .hero-feature [lang="hi"] .story-title,
+.hero-feature .story-title[lang="hi"] {
+  font-family: 'Noto Serif Devanagari', 'Noto Sans Devanagari', 'Nirmala UI', 'Mangal', serif !important;
+  line-height: 1.62 !important;
+  max-height: none !important;
+  display: -webkit-box !important;
+  -webkit-box-orient: vertical !important;
+  -webkit-line-clamp: 2 !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  padding: 4px 0 0 0 !important;
+  margin: 0 0 6px 0 !important;
+  word-break: normal !important;
+  overflow-wrap: anywhere !important;
+}
+
+.story-summary:lang(hi),
+[lang="hi"] .story-summary,
+.story-summary[lang="hi"],
+.hero-feature .story-summary:lang(hi),
+.hero-feature [lang="hi"] .story-summary,
+.hero-feature .story-summary[lang="hi"] {
+  font-family: 'Noto Sans Devanagari', 'Noto Serif Devanagari', 'Nirmala UI', 'Mangal', sans-serif !important;
+  line-height: 1.55 !important;
+  max-height: none !important;
+  display: -webkit-box !important;
+  -webkit-box-orient: vertical !important;
+  -webkit-line-clamp: 2 !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  padding: 2px 0 0 0 !important;
+  margin: 0 0 8px 0 !important;
+  word-break: normal !important;
+  overflow-wrap: anywhere !important;
+}
+
+.developing .dev-title {
+  display: -webkit-box !important;
+  -webkit-box-orient: vertical !important;
+  -webkit-line-clamp: 2 !important;
+  max-height: none !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  overflow-wrap: anywhere !important;
+  line-height: 1.35 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+.developing .dev-title:lang(hi),
+.developing [lang="hi"] .dev-title,
+.developing .dev-title[lang="hi"] {
+  font-family: 'Noto Serif Devanagari', 'Noto Sans Devanagari', 'Nirmala UI', 'Mangal', serif !important;
+  font-size: 13px !important;
+  line-height: 1.52 !important;
+  max-height: none !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  padding: 2px 0 0 0 !important;
+  margin: 0 !important;
+}
+
+.developing .dev-source {
+  margin-top: 2px !important;
+  font-size: 8px !important;
+  line-height: 1.2 !important;
+  color: var(--ink-muted) !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+}
+
 .read-headline:lang(hi),
 [lang="hi"] .read-headline,
 .read-headline[lang="hi"],
@@ -2315,21 +2385,13 @@ body{font:14.5px/1.5 'Inter',ui-sans-serif,system-ui,-apple-system,BlinkMacSyste
 .news-title:lang(hi),
 [lang="hi"] .news-title,
 .news-title[lang="hi"],
-[lang="hi"] h1, [lang="hi"] h2, [lang="hi"] h3, [lang="hi"] h4 {
+[lang="hi"] h2, [lang="hi"] h3, [lang="hi"] h4 {
   font-family: 'Noto Serif Devanagari', 'Noto Sans Devanagari', 'Nirmala UI', 'Mangal', serif !important;
-  line-height: 1.48 !important;
-  padding-top: 5px !important;
-  padding-bottom: 4px !important;
-  overflow: visible !important;
+  line-height: 1.42 !important;
   word-break: normal !important;
   overflow-wrap: anywhere !important;
 }
 
-.story-summary:lang(hi),
-[lang="hi"] .story-summary,
-.story-summary[lang="hi"],
-.hero-feature .story-summary:lang(hi),
-.hero-feature [lang="hi"] .story-summary,
 .read-digest-text:lang(hi),
 [lang="hi"] .read-digest-text,
 .read-digest-text[lang="hi"],
@@ -2762,11 +2824,15 @@ body[data-theme="newspaper"][data-mode="light"] .journey-milestone.latest .journ
 
 .developing .dev-row {
   display: grid !important;
-  grid-template-columns: 58px minmax(0, 1fr) !important;
+  grid-template-columns: 64px minmax(0, 1fr) !important;
   gap: 12px !important;
-  align-items: flex-start !important;
-  padding: 8px 0 !important;
+  align-items: center !important;
+  padding: 4px 0 !important;
   border-bottom: 1px solid var(--line) !important;
+  flex: 1 1 0 !important;
+  min-height: 0 !important;
+  height: auto !important;
+  box-sizing: border-box !important;
 }
 .developing .dev-time {
   display: flex !important;

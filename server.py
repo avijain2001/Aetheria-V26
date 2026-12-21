@@ -26,6 +26,7 @@ from zoneinfo import ZoneInfo
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from db_adapter import get_db, UniversalRow
+import push_service
 
 # AETHERIA CORE V22.2 — WORLD UNDERSTOOD / INDIA-FIRST INTELLIGENCE
 # Principles:
@@ -51,7 +52,7 @@ SNAPSHOT_SECONDS = float(os.environ.get("AETHERIA_SNAPSHOT_SECONDS", "2.0"))
 LEARNING_SECONDS = int(os.environ.get("AETHERIA_LEARNING_SECONDS", "300"))
 TELEMETRY_FLUSH_SECONDS = float(os.environ.get("AETHERIA_TELEMETRY_FLUSH_SECONDS", "3"))
 MAX_WORKERS = int(os.environ.get("AETHERIA_WORKERS", "32"))
-FEED_TIMEOUT = float(os.environ.get("AETHERIA_FEED_TIMEOUT", "8.0"))
+FEED_TIMEOUT = float(os.environ.get("AETHERIA_FEED_TIMEOUT", "6.0"))
 GDELT_TIMEOUT = float(os.environ.get("AETHERIA_GDELT_TIMEOUT", "12.0"))
 MAX_ITEMS_PER_SOURCE = int(os.environ.get("AETHERIA_MAX_ITEMS_PER_SOURCE", "150"))
 MAX_DISCOVERY_ITEMS = int(os.environ.get("AETHERIA_MAX_DISCOVERY_ITEMS", "300"))
@@ -59,7 +60,7 @@ MAX_RESPONSE_BYTES = int(os.environ.get("AETHERIA_MAX_RESPONSE_BYTES", str(8 * 1
 CONNECT_TIMEOUT = float(os.environ.get("AETHERIA_CONNECT_TIMEOUT", "6.0"))
 RETENTION_DAYS = int(os.environ.get("AETHERIA_RETENTION_DAYS", "30"))
 EVENT_ACTIVE_HOURS = float(os.environ.get("AETHERIA_EVENT_ACTIVE_HOURS", "72"))
-EDITORIAL_DEVELOPMENT_GAP_SECONDS = max(60.0,float(os.environ.get("AETHERIA_EDITORIAL_DEVELOPMENT_GAP_SECONDS", "900")))
+EDITORIAL_DEVELOPMENT_GAP_SECONDS = max(60.0,float(os.environ.get("AETHERIA_EDITORIAL_DEVELOPMENT_GAP_SECONDS", "180")))
 EVENT_POOL_LIMIT = max(1,int(os.environ.get("AETHERIA_EVENT_POOL_LIMIT", "1500")))
 EVENT_CANDIDATE_PATH_LIMIT = max(1,int(os.environ.get("AETHERIA_EVENT_CANDIDATE_PATH_LIMIT", str(min(800,EVENT_POOL_LIMIT)))))
 SNAPSHOT_EVENT_LIMIT = int(os.environ.get("AETHERIA_SNAPSHOT_EVENT_LIMIT", "180"))
@@ -122,38 +123,47 @@ CATEGORIES = [
     ("Travel", "Travel"), ("Education", "Education"), ("Autos", "Autos"),
 ]
 TOPIC_TERMS = {
-    "Sports": set("sport sports football soccer cricket tennis golf basketball baseball hockey formula motorsport racing boxing mma olympics fifa nba nfl mlb nhl atp wta premier league champions league match matches game games tournament championship athlete athletes coach transfer transfers score scores fixtures results medal medals grand prix f1 indycar nascar college football".split()),
-    "AI": set("ai artificial intelligence generative model models chatbot machine learning neural agent agents robotics inference model".split()),
-    "Technology": set("technology tech software hardware semiconductor semiconductors chip chips cloud cybersecurity cyber privacy smartphone apple google microsoft meta amazon developer platform computing data digital internet".split()),
-    "Markets": set("stock stocks shares equity equities market markets index indices sensex nifty dow nasdaq sp500 bonds yields rupee dollar euro forex trading investor investors futures options".split()),
-    "Business": set("business company companies earnings merger acquisition ipo startup startups corporate ceo revenue profit sales jobs employment industry retail logistics trade".split()),
-    "Economy": set("economy economic inflation gdp recession growth unemployment wages central bank interest rates fiscal monetary debt deficit tariffs".split()),
-    "Finance": set("bank banking finance financial lending credit mortgage insurance payment payments fintech".split()),
+    "Sports": set("sport sports football soccer cricket cricketer cricketers tennis golf basketball baseball hockey formula motorsport racing boxing mma olympics olympic paralympics fifa uefa nba nfl mlb nhl atp wta tournament championship athlete athletes coach fixtures medal medals f1 indycar nascar ipl bcci wpl badminton volleyball rugby athletics wrestling swimming cycling wimbledon touchdown quarterback striker goalkeeper wicket wickets batsman batsmen batter batters bowler bowled batting bowling century half-century playoff playoffs semifinal semifinals finalist scoreboard scorecard scoreline epl laliga bundesliga prix bowl odi odis t20 t20i t20is t20s innings overs seamers seamer pacers pacer spinners spinner stumped lbw sixer sixes boundaries boundary all-rounder kiwis blackcaps aussies proteas windies pkl kabaddi isl ranji shuttler grandmaster fide archery पदक खेल खिलाड़ी मुकाबला मैच क्रिकेट गेंदबाज बल्लेबाज विकेट रन शतक टूर्नामेंट विजेता".split()),
+    "AI": set("ai artificial intelligence generative model models chatbot machine learning neural agent agents robotics inference model openai chatgpt claude anthropic deepseek gemini llm एआई".split()),
+    "Technology": set("technology tech software hardware semiconductor semiconductors chip chips cloud cybersecurity cyber privacy smartphone apple google microsoft meta amazon developer platform computing data digital internet samsung iphone ipad android ios gadgets gadget device devices laptop qualcomm nvidia intel app apps स्मार्टफोन गैजेट तकनीक टेक".split()),
+    "Markets": set("stock stocks shares equity equities market markets index indices sensex nifty dow nasdaq sp500 bonds yields rupee dollar euro forex trading investor investors futures options wall street bse nse".split()),
+    "Business": set("business company companies earnings merger acquisition ipo startup startups corporate ceo revenue profit sales jobs employment industry retail logistics trade quarterly results production infrastructure".split()),
+    "Economy": set("economy economic inflation gdp recession growth unemployment wages central bank interest rates fiscal monetary debt deficit tariffs repo rate cpi iip".split()),
+    "Finance": set("bank banking finance financial lending credit mortgage insurance payment payments fintech mutual fund funds upi rbi".split()),
     "Commodities": set("commodity commodities oil crude brent wti gold silver copper wheat maize rice soybean soybeans fertilizer steel coal aluminum aluminium gas natural gas grain grains palm palm oil".split()),
-    "Energy": set("energy power electricity solar wind nuclear reactor renewable grid battery batteries utility utilities lng oil gas".split()),
-    "Science": set("science research study studies discovery discoveries experiment experiments physics chemistry biology medicine vaccine vaccines gene genetics laboratory lab".split()),
-    "Space": set("space nasa esa orbit satellite satellites moon lunar mars rocket rockets launch launches asteroid asteroids comet astronomy telescope".split()),
-    "Health": set("health healthcare medicine medical hospital hospitals disease diseases drug drugs pharma pharmaceutical public health cancer diabetes mental wellness".split()),
-    "Climate": set("climate climate change emissions carbon greenhouse warming drought heatwave biodiversity environment pollution conservation".split()),
-    "Weather": set("weather storm storms cyclone cyclones hurricane hurricanes flood floods earthquake earthquakes tsunami wildfire wildfires tornado rainfall rain snow heat cold warning evacuation volcano".split()),
-    "Geopolitics": set("geopolitics diplomacy diplomatic conflict war wars sanctions tariff tariffs treaty treaties military defence defense border nato iran israel palestine gaza russia ukraine china taiwan missile ceasefire security".split()),
-    "Politics": set("politics political parliament congress senate election elections vote voting government minister president prime minister opposition party parties legislation bill policy campaign".split()),
-    "Legal": set("court courts supreme high judge judges bench verdict ruling bail trial petition petitioner lawsuit litigation lawyer lawyers advocate advocates legal justice criminal civil constitutional arbitration tribunal judgment prosecution ed cbi nia fir bar council sc hc order appeal affidavit habeas corpus remand chargesheet convict acquitted jurisdiction stay injunction".split()),
-    "India": set("india indian bharat delhi mumbai bengaluru bangalore hyderabad chennai kolkata punjab gujarat maharashtra rajasthan karnataka kerala tamil nadu telangana bihar up uttar pradesh madhya pradesh west bengal odisha assam jaipur ahmedabad pune lucknow".split()),
-    "Local": set("municipal municipality civic corporation police traffic district neighbourhood neighborhood local court station metro airport road flyover housing authority civic body".split()),
-    "Property": set("property real estate housing homes home prices rent rental mortgage apartment apartments commercial property residential construction builder developers development".split()),
-    "Travel": set("travel tourism tourist airport airline airlines flight flights hotel hotels holiday holidays visa destination destinations".split()),
-    "Education": set("education school schools university universities college colleges student students exam exams curriculum teacher teachers scholarship".split()),
-    "Entertainment": set("entertainment film films movie movies cinema actor actress music singer album streaming television tv series celebrity celebrities box office".split()),
-    "Culture": set("culture books book literature art arts museum theatre theater heritage festival festivals design food cuisine".split()),
-    "Autos": set("auto autos automobile automobiles car cars vehicle vehicles ev electric vehicle tesla toyota volkswagen ford gm motor motors bikes motorcycle".split()),
+    "Energy": set("energy power electricity solar wind nuclear reactor renewable grid battery batteries utility utilities lng oil gas opec".split()),
+    "Science": set("science research study studies discovery discoveries experiment experiments physics chemistry biology medicine vaccine vaccines gene genetics laboratory lab telescope quantum".split()),
+    "Space": set("space nasa esa orbit satellite satellites moon lunar mars rocket rockets launch launches asteroid asteroids comet astronomy telescope isro chandrayaan artemis".split()),
+    "Health": set("health healthcare medicine medical hospital hospitals disease diseases drug drugs pharma pharmaceutical public health cancer diabetes mental wellness virus outbreak covid vaccine".split()),
+    "Climate": set("climate climate change emissions carbon greenhouse warming drought heatwave biodiversity environment pollution conservation cop28 cop29 global warming".split()),
+    "Weather": set("weather storm storms cyclone cyclones hurricane hurricanes flood floods earthquake earthquakes tsunami wildfire wildfires tornado rainfall rain snow heat cold warning evacuation volcano monsoon blizzard".split()),
+    "Geopolitics": set("geopolitics diplomacy diplomatic conflict war wars sanctions tariff tariffs treaty treaties military defence defense border nato iran israel palestine gaza russia ukraine china taiwan missile ceasefire security attack attacks attacked airstrike airstrikes strike strikes bombing bombings bomb bombs blast blasts terror terrorist terrorism assassinated assassination plot hostage hostages invasion invading army navy troops warship soldier soldiers combat drone drones artillery nuclear weapon weapons ballistic intercept intercepted explosion casualties killed slain toll blockade tanker warplane fighter jet saudi riyadh yemen houthi houthis lebanon beirut hezbollah syria damascus iraq baghdad gulf oman kremlin pentagon moscow kyiv kiev tehran jerusalem tel aviv netanyahu putin zelensky poland polish warsaw tusk हमला मिसाइल जंग युद्ध आतंकी आतंकवाद बम ब्लास्ट धमाका एयरस्ट्राइक सेना सैनिक दूतावास सीजफायर रॉकेट परमाणु हत्या".split()),
+    "Politics": set("politics political parliament congress senate election elections vote votes voting voter voters ballot ballots poll polls polling government minister president prime minister opposition party parties legislation bill policy campaign pm mp mla cabinet assembly politician leaders modi rahul bjp presidential midterm midterms senator senators governor governors gubernatorial congressman congresswoman congressional lawmaker lawmakers legislature legislator legislators parliamentary parliamentarian democrat democrats democratic republican republicans gop incumbent coalition majority supermajority impeachment filibuster veto presidency white house bypoll bypolls caucus primaries primary electoral electorate recount hustings mandate referendum lok sabha rajya sabha vidhan sabha aap inc nda upa tory labour mayor mayoral tusk macron scholz starmer राजनीति चुनाव संसद विधायक सांसद मंत्री मुख्यमंत्री प्रधानमंत्री सरकार विपक्ष पार्टी".split()),
+    "Legal": set("court courts supreme high judge judges bench verdict ruling bail trial petition petitioner lawsuit litigation lawyer lawyers advocate advocates legal justice criminal civil constitutional arbitration tribunal judgment prosecution ed cbi nia fir bar council sc hc order appeal affidavit habeas corpus remand chargesheet convict acquitted jurisdiction stay injunction arrested arrest custody".split()),
+    "India": set("india indian bharat delhi mumbai bengaluru bangalore hyderabad chennai kolkata punjab gujarat maharashtra rajasthan karnataka kerala tamil nadu telangana bihar up uttar pradesh madhya pradesh west bengal odisha assam jaipur ahmedabad pune lucknow ncr noida gurugram".split()),
+    "Local": set("municipal municipality civic corporation nagar nigam nagarpalika panchayat local body neighbourhood neighborhood station road flyover housing authority civic body ward pothole garbage sanitation water supply mohalla rwa resident welfare".split()),
+    "Property": set("property real estate housing homes home prices rent rental mortgage apartment apartments commercial property residential construction builder developers development rera".split()),
+    "Travel": set("travel tourism tourist airport airline airlines flight flights hotel hotels holiday holidays visa destination destinations resort cruise".split()),
+    "Education": set("education school schools university universities college colleges student students exam exams curriculum teacher teachers scholarship ugc cbse iit iim neet jee campus".split()),
+    "Entertainment": set("entertainment film films movie movies cinema actor actress music singer album streaming television tv series celebrity celebrities box office bollywood hollywood trailer teaser song aamir salman shah rukh deepika alia ranbir katrina starlet बॉलीवुड अभिनेता अभिनेत्री फिल्म सिनेमा गाना ट्रेलर".split()),
+    "Culture": set("culture books book literature art arts museum theatre theater heritage festival festivals design food cuisine diwali durga puja eid holi".split()),
+    "Autos": set("auto autos automobile automobiles car cars vehicle vehicles ev electric vehicle tesla toyota volkswagen ford gm motor motors bikes motorcycle tata motors maruti hyundai".split()),
 }
 
-INDIA_DIRECT_TERMS = (TOPIC_TERMS["India"]-{"indian"}) | set("rbi sebi nifty sensex bse nse inr rupee rupees lok sabha rajya sabha bharat sikkim goa manipur mizoram tripura jammu kashmir ladakh".split())
+CONFLICT_WORDS = set("attack attacks attacked airstrike airstrikes strike strikes missile bomb bombs blast blasts explosion killed toll war terror terrorist invasion troops combat casualties slain assassination plot blockade hijacked".split())
+FOREIGN_NATION_WORDS = set("poland polish warsaw ukraine russia russian kyiv moscow us u.s. usa america american uk british china chinese taiwan iran iranian israel israeli gaza lebanon saudi riyadh yemen houthi houthis germany france french donald tusk trump putin zelensky netanyahu".split())
+ELECTION_GOVERNANCE_WORDS = set("election elections midterm midterms ballot ballots vote votes voting voter voters senate senator senators congress congressional parliament parliamentary parliamentarian governor governors gubernatorial democrat democrats republican republicans gop lawmaker lawmakers legislature legislator legislators bypoll bypolls poll polls polling caucus primaries constituency electoral referendum".split())
+CORE_SPORTS_WORDS = set("sport sports football soccer cricket cricketer cricketers tennis golf basketball baseball hockey badminton athletics rugby boxing mma olympics fifa uefa nba nfl mlb nhl atp wta ipl bcci wpl volleyball swimming wrestling cycling f1 nascar touchdown wicket wickets striker goalkeeper quarterback wimbledon bundesliga laliga odi odis t20 t20i t20is t20s bowler bowled batsman batsmen batter batters innings scorecard kiwis blackcaps kabaddi pkl icc ranji shuttler grandmaster".split())
+PROMO_PATTERNS = re.compile(
+    r"\b(?:discount\s+at|price\s+drops?\s+to\s+lowest|gets?\s+(?:rs\.?|₹|\$)\s*[\d,]+\s*(?:off|discount)|available\s+at\s+(?:the\s+)?lowest\s+price|flipkart\s+sale|amazon\s+festival\s+sale|big\s+billion\s+days?|great\s+indian\s+festival|buy\s+at\s+lowest\s+price|limited\s+time\s+deal|deal\s+of\s+the\s+day|off,\s*no\s+conditions)\b",
+    re.IGNORECASE
+)
+
+INDIA_DIRECT_TERMS = (TOPIC_TERMS["India"]-{"indian"}) | set("rbi sebi nifty sensex bse nse inr rupee rupees lok sabha rajya sabha bharat sikkim goa manipur mizoram tripura jammu kashmir ladakh bcci ipl wpl pkl isl".split())
 INDIA_CONTEXT_CUES = ("indian government","indian economy","indian market","indian markets","indian company","indian companies","indian citizens","indian consumers","indian people","indian navy","indian army","indian air force","indian military","indian defence","indian defense","indian diplomacy","indian trade","indian imports","indian exports","indian energy","indian policy","indian parliament","indian court","indian rupee")
 INDIA_TRANSMISSION_TERMS = set("impact affect affects affected affecting import imports export exports trade price prices cost costs supply security diplomacy investment investments dependence dependent consumer consumers citizen citizens energy oil gas shipping tariff tariffs policy market markets defence defense disrupt disruption jobs".split())
 INDIA_LANGUAGE_CODES = {"hi","bn","mr","ta","te","kn","ml","gu","pa"}
-INDIA_RELEVANCE_THRESHOLD = 0.35
+INDIA_RELEVANCE_THRESHOLD = 0.28
 INDIA_PUBLISHER_SIGNAL = 0.12
 WORLD_IMPACT_TOPICS = {"Geopolitics","Energy","Commodities","Economy","Science","Space","Technology","AI","Climate","Weather","Health"}
 WORLD_RELEVANCE_THRESHOLD = 0.30
@@ -178,6 +188,7 @@ TELEMETRY_LOCK = threading.Lock()
 EVENT_INDEX_LOCK = threading.Lock()
 FEED_INVALIDATED = threading.Event()
 
+SNAPSHOT_COND = threading.Condition()
 SNAPSHOT = {"revision": 0, "built_at": 0.0, "events": [], "important": [], "impact": [], "latest": [], "moving": [], "sections": [], "categories": [], "future": [], "market": {}, "home": {}, "state": {}}
 STATE_CACHE = {"at": 0.0, "value": {}}
 TELEMETRY_QUEUE = deque()
@@ -192,7 +203,7 @@ CLUSTER_MIN_RARE_DF = int(os.environ.get("AETHERIA_CLUSTER_MIN_RARE_DF", "8"))
 FUTURE_CACHE_SECONDS = float(os.environ.get("AETHERIA_FUTURE_CACHE_SECONDS", "45"))
 FUTURE_CACHE_LOCK = threading.Lock()
 FUTURE_CACHE = {"at": 0.0, "value": []}
-MARKET_POLL_SECONDS = float(os.environ.get("AETHERIA_MARKET_POLL_SECONDS", "30"))
+MARKET_POLL_SECONDS = float(os.environ.get("AETHERIA_MARKET_POLL_SECONDS", "15"))
 MARKET_CACHE_LOCK = threading.Lock()
 MARKET_CACHE = {"at": 0.0, "status": "warming", "groups": []}
 MARKET_REFRESH_INFLIGHT = False
@@ -290,6 +301,7 @@ def init_db():
         );
         CREATE INDEX IF NOT EXISTS idx_user_follows_session ON user_follows(session);
         """)
+        push_service.init_push_tables(con)
         ensure_column(con,"sources","max_items","INTEGER")
         ensure_column(con,"sources","language","TEXT")
         ensure_column(con,"sources","country","TEXT")
@@ -327,6 +339,26 @@ def init_db():
                 # Fix GDELT discovery intervals to 600s — was 60-120s causing HTTP 429 rate limits.
                 gdelt_fixed=mcon.execute("UPDATE sources SET interval_sec=600 WHERE name LIKE '%GDELT%' AND tier='discovery' AND interval_sec<300").rowcount
                 if gdelt_fixed>0: print(f"[init_db] Set GDELT discovery interval=600s for {gdelt_fixed} sources",flush=True)
+                # Re-sync topics for active articles and events using updated classification rules
+                raw_articles=mcon.execute("SELECT id, title, topic FROM articles WHERE published>? ORDER BY published DESC LIMIT 3000",(now()-48*3600,)).fetchall()
+                art_updates=[]
+                for aid,atitle,atop in raw_articles:
+                    if atitle:
+                        new_top=infer_topic(atitle, atop or "World")
+                        if new_top!=atop: art_updates.append((new_top, aid))
+                if art_updates:
+                    mcon.executemany("UPDATE articles SET topic=? WHERE id=?", art_updates)
+                    print(f"[init_db] Re-classified {len(art_updates)} articles to precise topics",flush=True)
+                raw_events=mcon.execute("SELECT id, title, topic FROM events WHERE last_seen>? ORDER BY last_seen DESC LIMIT 3000",(now()-48*3600,)).fetchall()
+                ev_updates=[]
+                for eid,etitle,etop in raw_events:
+                    if etitle:
+                        new_etop=infer_topic(etitle, "")
+                        if new_etop and new_etop!="World" and new_etop!=etop:
+                            ev_updates.append((new_etop, eid))
+                if ev_updates:
+                    mcon.executemany("UPDATE events SET topic=? WHERE id=?", ev_updates)
+                    print(f"[init_db] Re-classified {len(ev_updates)} events to precise topics",flush=True)
                 mcon.commit(); mcon.close()
             except Exception as be:
                 print(f"[init_db] migration warning: {be}",flush=True)
@@ -557,7 +589,9 @@ def _india_direct_event_evidence(text):
     specific_anchors=INDIA_DIRECT_TERMS-{"india","bharat","up"}
     if wordset & specific_anchors or any(cue in lowered for cue in INDIA_CONTEXT_CUES):
         return True
-    if re.search(r"\b(?:india|bharat)(?:'s|’s)?\s+(?:government|parliament|rbi|sebi|military|army|navy|air force|court|policy|budget|economy|market|markets|rupee|stock|shares|election|minister|prime minister|foreign ministry|proposal|plan|ceasefire|talks|summons?|announces?|approves?|orders?|launches?|signs?|rejects?|supports?|backs?|commits?|votes?|says it will)\b",lowered):
+    if re.search(r"\b(?:india|bharat)(?:'s|’s)?\s+(?:government|parliament|rbi|sebi|military|army|navy|air force|court|policy|budget|economy|market|markets|rupee|stock|shares|election|minister|prime minister|foreign ministry|proposal|plan|ceasefire|talks|summons?|announces?|approves?|orders?|launches?|signs?|rejects?|supports?|backs?|commits?|votes?|says it will|team|squad|cricketers?|cricket|athletes?|players?|contingent|match|tour|series|clash|victory|defeat|championship|tournament)\b",lowered):
+        return True
+    if re.search(r"\b(?:ind|india)\s+(?:vs|v/s|v\.)\s+[a-z]+\b", lowered):
         return True
     return bool(re.search(r"\bindia\b.{0,80}\b(?:agreement|treaty|deal|pact|alliance|ceasefire|proposal|plan|summit|talks)\b",lowered))
 
@@ -640,12 +674,13 @@ def _editorial_development_evidence(update_rows,gap_seconds=None):
     """Require distinct-article, non-syndicated evidence separated in time."""
     gap=max(60.0,float(gap_seconds if gap_seconds is not None else EDITORIAL_DEVELOPMENT_GAP_SECONDS))
     by_article={}
-    for raw in sorted((dict(r) for r in update_rows or () if str(dict(r).get("change_type") or "").upper()=="UPDATE"),
+    for raw in sorted((dict(r) for r in update_rows or () if str(dict(r).get("change_type") or "").upper() in ("NEW","UPDATE")),
                       key=lambda r:float(r.get("observed_at") or 0)):
         article_id=str(raw.get("article_id") or "").strip()
         note=clean_text(raw.get("note") or "")
         if not article_id or article_id in by_article or not note: continue
-        by_article[article_id]={"article_id":article_id,"note":note,"title":note.split(" Â· ",1)[0],
+        title=re.split(r"\s+[·\-\—]\s+", note)[0]
+        by_article[article_id]={"article_id":article_id,"note":note,"title":title,
                                 "observed_at":float(raw.get("observed_at") or 0)}
     independent=[]
     for evidence in sorted(by_article.values(),key=lambda r:r["observed_at"]):
@@ -653,7 +688,13 @@ def _editorial_development_evidence(update_rows,gap_seconds=None):
         independent.append(evidence)
     spaced=[]
     for evidence in independent:
-        if not spaced or evidence["observed_at"]-spaced[-1]["observed_at"]>=gap: spaced.append(evidence)
+        if not spaced or evidence["observed_at"]-spaced[-1]["observed_at"]>=gap:
+            spaced.append(evidence)
+        elif len(independent)>=2 and evidence==independent[-1] and evidence["observed_at"]-spaced[0]["observed_at"]>=gap:
+            if len(spaced)==1:
+                spaced.append(evidence)
+            else:
+                spaced[-1]=evidence
     span=max(0.0,spaced[-1]["observed_at"]-spaced[0]["observed_at"]) if len(spaced)>1 else 0.0
     transition=bool(len(spaced)>=2 and norm_title(spaced[-1]["note"])!=norm_title(spaced[0]["note"]))
     score=min(1.0,max(0.0,(len(spaced)-1)/2.0))*min(1.0,span/(2*gap)) if transition else 0.0
@@ -758,17 +799,27 @@ def extract_entities(text: str):
 
     generic_words = {
         "today", "yesterday", "tomorrow", "live", "latest", "news", "report", "reports",
-        "update", "updates", "breaking", "exclusive", "watch", "video", "photos", "photo",
+        "update", "updates", "breaking", "exclusive", "watch", "read", "video", "photos", "photo",
         "post", "posts", "says", "said", "tells", "told", "day", "days", "week", "year",
         "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
         "january", "february", "march", "april", "may", "june", "july", "august",
-        "september", "october", "november", "december"
+        "september", "october", "november", "december",
+        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+        "eleven", "twelve", "dozen", "dozens", "hundred", "thousand", "million", "billion",
+        "several", "many", "more", "most", "some", "all", "both", "each", "every",
+        "first", "second", "third", "fourth", "fifth", "last", "next", "new", "old",
+        "big", "major", "key", "top", "high", "low", "early", "late", "near", "amid",
+        "after", "before", "over", "under", "how", "why", "what", "when", "where", "who",
+        "here", "there", "this", "that", "these", "those", "dead", "killed", "injured",
+        "police", "officials", "sources", "story", "analysis", "opinion", "editorial"
     }
 
     # 1. Standalone uppercase acronyms / identifiers (e.g. CJP, SC, CJI, NCR, DMRC, AI, ISRO, RBI)
     for tok in re.findall(r"\b[A-Z0-9]{2,6}\b", clean_raw):
         low = tok.lower()
         if low not in STOPWORDS and low not in generic_words and low not in seen:
+            if not any(c.isalpha() for c in tok):
+                continue
             seen.add(low)
             candidates.append(tok.upper())
 
@@ -798,28 +849,57 @@ def extract_entities(text: str):
 
 
 def infer_topic(title: str, configured: str) -> str:
-    """Use source configuration as the baseline, but reclassify broad feeds
-    when the article title carries a strong specialist topic signal.
+    """Use source configuration as the baseline, but reclassify feeds accurately
+    when the article title carries strong topical, geopolitical, or specialist signals.
     """
     t=tokens(title); scores={k:len(t&v) for k,v in TOPIC_TERMS.items()}
-    priority=["Sports","AI","Markets","Commodities","Energy","Technology","Science","Space","Health","Weather","Climate","Geopolitics","Legal","Politics","Business","Economy","Property","Travel","Education","Entertainment","Culture","Autos","India","Local"]
+    # Violence/conflict rule: conflict, terror, military attacks cannot be Travel
+    if t & CONFLICT_WORDS:
+        scores["Travel"] = 0
+    # Foreign nations and international leaders cannot be Local
+    if t & FOREIGN_NATION_WORDS:
+        scores["Local"] = 0
+    # Election and governance rule: election, ballot, senate, governor stories cannot be Sports unless core sports context exists
+    if (t & ELECTION_GOVERNANCE_WORDS) and not (t & CORE_SPORTS_WORDS):
+        scores["Sports"] = 0
+    # Ambiguity guard: generic match/coach terms without core sports words must not override business, infra or automotive
+    if scores.get("Sports", 0) > 0 and not (t & CORE_SPORTS_WORDS):
+        if t & {"bus", "train", "infrastructure", "production", "mobility", "charging", "earnings", "shares", "stock", "fund", "equity", "patent", "budget", "tax", "electric", "pipeline", "delays"}:
+            scores["Sports"] = 0
+
+    priority=["Geopolitics","AI","Politics","Markets","Commodities","Energy","Technology","Science","Space","Health","Weather","Climate","Legal","Business","Economy","Sports","Property","Travel","Education","Entertainment","Culture","Autos","India","Local"]
     best=max(priority,key=lambda k:(scores.get(k,0),-priority.index(k)))
     best_score=scores.get(best,0)
     broad={"World","All","Top"}
     if configured and configured not in broad:
-        # Source taxonomy is the stable category anchor. Reclassify only when
-        # the article title carries a materially stronger specialist signal.
         configured_score=scores.get(configured,0)
-        if best==configured or best_score < max(3,configured_score+3):
-            return configured
+        # If configured is India, but the article title has sports terms,
+        # it belongs to Sports (and retains country='IN'), not general India
+        if configured == "India":
+            if scores.get("Sports", 0) >= 1 and scores.get("Sports", 0) >= max(scores.get("Politics", 0), scores.get("Geopolitics", 0)):
+                return "Sports"
+            if configured_score == 0 and best_score >= 1 and best != "India":
+                return best
+            if best_score >= configured_score + 2 and best in ("Geopolitics", "AI", "Technology", "Entertainment", "Sports"):
+                return best
+            return "India" if (configured_score > 0 or best_score == 0) else best
+        else:
+            if best==configured or best_score < max(2,configured_score+2):
+                return configured
     return best if best_score else (configured or "World")
+
 
 
 
 # Keep topical terms available for event matching; only generic news grammar is
 # removed. This prevents terms such as wheat, shares, missile, or satellite from
 # disappearing from the event signature before similarity is calculated.
-CLUSTER_GENERIC = STOPWORDS | {"live","developing","breaking","watch","latest","update","updates","reports","report","says","said","story","stories","video","photos"}
+CLUSTER_GENERIC = STOPWORDS | {
+    "live","developing","breaking","watch","latest","update","updates","reports","report","says","said","story","stories","video","photos",
+    "today","yesterday","tomorrow","day","days","week","weeks","month","months","year","years",
+    "monday","tuesday","wednesday","thursday","friday","saturday","sunday",
+    "january","february","march","april","may","june","july","august","september","october","november","december"
+}
 RELATIONSHIP_GENERIC_TERMS = CLUSTER_GENERIC | {"policy","decision","schedule","scheduled","calendar","meeting","release","event","events","announcement","announced","official"}
 
 def content_tokens(text: str) -> set[str]:
@@ -875,7 +955,7 @@ def load_source_config():
 def _catalog_topic(label, url):
     text=clean_text(f"{label} {url}").lower()
     if any(k in text for k in ("entertainment","bollywood","hollywood","movie","movies","cinema","music","actor","actress","celebrity","film","television","series")): return "Entertainment"
-    if any(k in text for k in ("sport","cricket","football","tennis","golf","ipl","olympic")): return "Sports"
+    if any(k in text for k in ("sport","cricket","cric","football","tennis","golf","ipl","wpl","bcci","olympic")): return "Sports"
     if any(k in text for k in ("market","stock","share","ipo","forex","gold","commodity","equity","mutual")): return "Markets"
     if any(k in text for k in ("bank","finance","insurance","tax","wealth","money")): return "Finance"
     if any(k in text for k in ("company","corporate","industry","startup","business","trade","retail")): return "Business"
@@ -1063,6 +1143,33 @@ def source_item_limit(source):
     return MAX_DISCOVERY_ITEMS if source.get("tier")=="discovery" else MAX_ITEMS_PER_SOURCE
 
 
+_PROMO_URL_SEGMENTS = (
+    "/sponsored", "/sponsor/", "/brand-studio", "/brandwire", "/advertorial",
+    "/partner-content", "/paid-content", "/deals/", "/shopping/", "/affiliate",
+    "/coupons", "/promo-code", "/shop/", "/product-reviews/"
+)
+_PROMO_TITLE_RE = re.compile(
+    r"(?:^\s*(?:sponsored|advertorial|partner\s+content|brand\s+post|promoted)\b|"
+    r"\b(?:amazon|flipkart|myntra|nykaa|croma|vijay\s+sales)\s+(?:sale|deals?|offers?|discounts?)\b|"
+    r"\b(?:best\s+deals?\s+on|up\s+to\s+\d{2}%\s+off|promo\s+codes?|coupon\s+codes?|buy\s+now\s+at|check\s+(?:the\s+)?deal|deal\s+alert)\b|"
+    r"\b(?:available\s+(?:at|for)?\s*under|now\s+available\s+under|price\s+drops?\s+(?:to|under))\s+(?:rs\.?|₹|\$)\s*[\d,]+|"
+    r"\bgets\s+(?:rs\.?|₹|\$)\s*[\d,]+\s+(?:discount|off)\b|"
+    r"\bhoroscope\s+today\b)",
+    re.I,
+)
+
+
+def _is_promotional_article(title: str, url: str, description: str = "") -> bool:
+    low_url = (url or "").lower()
+    if any(seg in low_url for seg in _PROMO_URL_SEGMENTS):
+        return True
+    if _PROMO_TITLE_RE.search(title or ""):
+        return True
+    if description and re.match(r"^\s*(?:sponsored|advertorial|partner\s+content)\b", description, re.I):
+        return True
+    return False
+
+
 def parse_feed(raw: bytes, source):
     if not raw or not raw.strip():
         raise ValueError("empty feed document")
@@ -1114,6 +1221,8 @@ def parse_feed(raw: bytes, source):
         if not title or not link or urllib.parse.urlsplit(link).scheme not in ("http","https"): continue
         pub=vals.get("pubdate") or vals.get("published") or vals.get("updated") or vals.get("date")
         description=clean_text(vals.get("description") or "")
+        if _is_promotional_article(title, link, description):
+            continue
         language=vals.get("language") or source.get("language") or "en"
         if any("DEVANAGARI" in unicodedata.name(char,"") for char in title+" "+description): language="hi"
         parsed.append({"title":title,"url":link,"description":description,"published":parse_date(pub),"language":language,"country":vals.get("country") or source.get("country") or ("IN" if source.get("region")=="IN" else ""),"topic":infer_topic(title,source.get("topic","World")),"domain":urllib.parse.urlsplit(link).netloc.lower(),"tier":source.get("tier","publisher"),"source_id":source["id"],"image_url":canonical_url(image_url) if image_url else ""})
@@ -1427,6 +1536,12 @@ def _score_event_candidate(article, e, df=None, n=None):
     if article_numbers and event_numbers and not (article_numbers & event_numbers):
         return None
 
+    if sim < 0.20 and entity_count < 2 and not exact:
+        return None
+    if topic and e.get("topic") and topic != "World" and e.get("topic") != "World" and topic != e.get("topic"):
+        if sim < 0.35 or entity_count == 0:
+            return None
+
     entity_bonus=0.22 if entity_count>=2 else (0.14 if entity_overlap else 0)
     token_bonus=min(0.20, 0.04 * max(0, shared - 1))
     time_bonus=0.08 if hours<12 else (0.04 if hours<24 else 0)
@@ -1509,7 +1624,18 @@ def recalc_event(event_id):
         elif discovery>0: status="UNVERIFIED"
         else: status="NEW"
         reason=f"{independent} independent publisher/official source(s); {official} official; corroboration {corroboration:.2f}" + (f"; {len(conflicts)} conflicting signal(s)" if conflicts else "")
-        con.execute("UPDATE events SET status=?,velocity=?,novelty=?,corroboration=?,authority=?,urgency=?,significance=?,india_relevance=?,financial_relevance=?,supply_chain_relevance=?,geopolitical_relevance=?,social_relevance=?,article_count=?,source_count=?,official_count=?,publisher_count=?,discovery_count=?,last_reason=?,updated_at=? WHERE id=?",(status,velocity,novelty,corroboration,authority,urgency,significance,india,financial,supply,geo,social,len(rows),independent,official,publisher,discovery,reason,t,event_id))
+        cur_topic=e["topic"] or "World"
+        inferred_topic=infer_topic(e["title"],"")
+        if inferred_topic and inferred_topic!="World":
+            cur_topic=inferred_topic
+        elif rows:
+            art_topics=[r["topic"] for r in rows if r["topic"] and r["topic"] not in ("World","All","Top")]
+            if art_topics:
+                from collections import Counter
+                top_art_topic, top_count=Counter(art_topics).most_common(1)[0]
+                if top_count>=max(2,len(rows)//3):
+                    cur_topic=top_art_topic
+        con.execute("UPDATE events SET topic=?,status=?,velocity=?,novelty=?,corroboration=?,authority=?,urgency=?,significance=?,india_relevance=?,financial_relevance=?,supply_chain_relevance=?,geopolitical_relevance=?,social_relevance=?,article_count=?,source_count=?,official_count=?,publisher_count=?,discovery_count=?,last_reason=?,updated_at=? WHERE id=?",(cur_topic,status,velocity,novelty,corroboration,authority,urgency,significance,india,financial,supply,geo,social,len(rows),independent,official,publisher,discovery,reason,t,event_id))
         _refresh_fts_for_event(con,event_id)
         con.commit(); con.close()
 
@@ -1544,7 +1670,18 @@ def _recalc_event_con(con,event_id,t=None):
     elif discovery>0: status="UNVERIFIED"
     else: status="NEW"
     reason=f"{independent} independent publisher/official source(s); {official} official; corroboration {corroboration:.2f}" + (f"; {len(conflicts)} conflicting signal(s)" if conflicts else "")
-    con.execute("UPDATE events SET status=?,velocity=?,novelty=?,corroboration=?,authority=?,urgency=?,significance=?,india_relevance=?,financial_relevance=?,supply_chain_relevance=?,geopolitical_relevance=?,social_relevance=?,article_count=?,source_count=?,official_count=?,publisher_count=?,discovery_count=?,last_reason=?,updated_at=? WHERE id=?",(status,velocity,novelty,corroboration,authority,urgency,significance,india,financial,supply,geo,social,len(rows),independent,official,publisher,discovery,reason,t,event_id))
+    cur_topic=e["topic"] or "World"
+    inferred_topic=infer_topic(e["title"],"")
+    if inferred_topic and inferred_topic!="World":
+        cur_topic=inferred_topic
+    elif rows:
+        art_topics=[r["topic"] for r in rows if r["topic"] and r["topic"] not in ("World","All","Top")]
+        if art_topics:
+            from collections import Counter
+            top_art_topic, top_count=Counter(art_topics).most_common(1)[0]
+            if top_count>=max(2,len(rows)//3):
+                cur_topic=top_art_topic
+    con.execute("UPDATE events SET topic=?,status=?,velocity=?,novelty=?,corroboration=?,authority=?,urgency=?,significance=?,india_relevance=?,financial_relevance=?,supply_chain_relevance=?,geopolitical_relevance=?,social_relevance=?,article_count=?,source_count=?,official_count=?,publisher_count=?,discovery_count=?,last_reason=?,updated_at=? WHERE id=?",(cur_topic,status,velocity,novelty,corroboration,authority,urgency,significance,india,financial,supply,geo,social,len(rows),independent,official,publisher,discovery,reason,t,event_id))
     _refresh_fts_for_event(con,event_id)
 
 
@@ -1898,7 +2035,7 @@ def build_enriched():
                 meta.extend(chunk_meta)
                 chunk_updates=con.execute(
                     f"SELECT event_id,article_id,observed_at,change_type,note FROM event_updates WHERE event_id IN ({marks}) AND observed_at>? ORDER BY event_id,observed_at",
-                    chunk_ids+[now()-24*3600]
+                    chunk_ids+[active_cutoff]
                 ).fetchall()
                 for update in chunk_updates: update_map[update["event_id"]].append(update)
             except Exception as meta_exc:
@@ -2113,6 +2250,15 @@ def editorial_select(items,lane,limit=10,exclude_ids=None,minimum=0.0):
         oid=(item.get("obj") or {}).get("id")
         if not oid or oid in excluded: continue
         f=_editorial_features(item,at)
+        obj=f["obj"]
+        if _is_promotional_article(str(obj.get("title") or ""), str(obj.get("latest_url") or obj.get("url") or ""), ""):
+            continue
+        pub_ts=float(obj.get("latest_published") or obj.get("published") or obj.get("primary_published") or 0.0)
+        eff_ts=pub_ts or float(obj.get("last_seen") or 0.0)
+        last_chg=float(obj.get("last_change") or 0.0)
+        has_fresh_change=(last_chg > pub_ts + 1800) and ((at - last_chg) <= 86400)
+        if lane in {"story_stack","india","read","developing","changed"} and eff_ts > 0 and (at - eff_ts) > 172800 and not has_fresh_change:
+            continue
         if lane=="india" and (f["india"]<INDIA_RELEVANCE_THRESHOLD or f["india_direct_or_material"]<INDIA_RELEVANCE_THRESHOLD): continue
         if lane=="world" and f["world"]<WORLD_RELEVANCE_THRESHOLD: continue
         if lane=="world":
@@ -2302,85 +2448,136 @@ def _is_market_open(meta):
 
 
 def _yahoo_quote(symbol):
-    url="https://query1.finance.yahoo.com/v8/finance/chart/"+urllib.parse.quote(symbol,safe="")+"?range=2d&interval=15m&includePrePost=false"
-    data=_market_json(url,timeout=5)
-    res=((data.get("chart") or {}).get("result") or [{}])[0]
-    meta=res.get("meta") or {}
-    price=meta.get("regularMarketPrice")
-    prev=meta.get("previousClose")
-    if price is None: raise ValueError("price unavailable")
-    change=None
-    change_num=None
-    if prev not in (None,0):
-        change_num=round(float(price)-float(prev),2)
-        change=change_num/float(prev)
-    # Extract real intraday sparkline points
-    sparkline=[]
-    try:
-        quote_indicators=((res.get("indicators") or {}).get("quote") or [{}])[0]
-        closes=quote_indicators.get("close") or []
-        valid_closes=[round(float(c),2) for c in closes if c is not None and not (isinstance(c,float) and math.isnan(c))]
-        if len(valid_closes) >= 2:
-            sparkline = valid_closes[-16:]
-    except Exception:
-        sparkline = []
-    if price is not None and not (isinstance(price, float) and math.isnan(price)):
-        p_val = round(float(price), 2)
-        if not sparkline or sparkline[-1] != p_val:
-            sparkline.append(p_val)
-    if len(sparkline) < 2 and prev not in (None, 0) and price is not None:
-        sparkline = [round(float(prev), 2), round(float(price), 2)]
-    is_open, market_state = _is_market_open(meta)
-    return {"symbol":symbol,"price":float(price),"change":change,"change_num":change_num,"previous_close":float(prev) if prev is not None else None,"sparkline":sparkline,"market_state":market_state,"is_open":is_open,"currency":meta.get("currency") or "","at":float(meta.get("regularMarketTime") or now())}
+    last_exc = None
+    for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
+        try:
+            url=f"https://{host}/v8/finance/chart/"+urllib.parse.quote(symbol,safe="")+"?range=2d&interval=15m&includePrePost=false"
+            data=_market_json(url,timeout=4)
+            res=((data.get("chart") or {}).get("result") or [{}])[0]
+            meta=res.get("meta") or {}
+            price=meta.get("regularMarketPrice")
+            prev=meta.get("previousClose")
+            if price is None: raise ValueError("price unavailable")
+            change=None
+            change_num=None
+            if prev not in (None,0):
+                change_num=round(float(price)-float(prev), 4 if float(price)<10 else 2)
+                change=(float(price)-float(prev))/float(prev)
+            sparkline=[]
+            try:
+                quote_indicators=((res.get("indicators") or {}).get("quote") or [{}])[0]
+                closes=quote_indicators.get("close") or []
+                valid_closes=[round(float(c), 4 if float(price)<10 else 2) for c in closes if c is not None and not (isinstance(c,float) and math.isnan(c))]
+                if len(valid_closes) >= 2:
+                    sparkline = valid_closes[-16:]
+            except Exception:
+                sparkline = []
+            if price is not None and not (isinstance(price, float) and math.isnan(price)):
+                p_val = round(float(price), 4 if float(price)<10 else 2)
+                if not sparkline or sparkline[-1] != p_val:
+                    sparkline.append(p_val)
+            if len(sparkline) < 2 and prev not in (None, 0) and price is not None:
+                sparkline = [round(float(prev), 4 if float(price)<10 else 2), round(float(price), 4 if float(price)<10 else 2)]
+            is_open, market_state = _is_market_open(meta)
+            exchange = str(meta.get("fullExchangeName") or meta.get("exchangeName") or "").strip()
+            return {"symbol":symbol,"price":float(price),"change":change,"change_num":change_num,"previous_close":float(prev) if prev is not None else None,"sparkline":sparkline,"market_state":market_state,"is_open":is_open,"currency":meta.get("currency") or "","exchange":exchange,"provider":"Yahoo Finance","quote_type":"delayed","at":float(meta.get("regularMarketTime") or now())}
+        except Exception as exc:
+            last_exc = exc
+    raise last_exc or ValueError("Yahoo quote unavailable")
+
+
+def _stooq_quote(stooq_sym, label, currency=""):
+    url = f"https://stooq.com/q/l/?s={urllib.parse.quote(stooq_sym, safe='')}&f=sd2t2ohlcv&h&e=csv"
+    status, raw, _ = request_bytes(url, timeout=4)
+    if status < 200 or status >= 300:
+        raise OSError(f"HTTP {status}")
+    lines = [ln.strip() for ln in raw.decode("utf-8", errors="replace").splitlines() if ln.strip()]
+    if len(lines) < 2:
+        raise ValueError("empty stooq csv")
+    cols = lines[1].split(",")
+    if len(cols) < 7 or cols[6] in ("N/D", ""):
+        raise ValueError("stooq N/D")
+    open_p = float(cols[3]) if cols[3] not in ("N/D", "") else None
+    close_p = float(cols[6])
+    change_num = (close_p - open_p) if open_p not in (None, 0) else None
+    change = (change_num / open_p) if (change_num is not None and open_p) else None
+    return {"symbol": stooq_sym, "label": label, "price": close_p, "change": change, "change_num": change_num, "sparkline": [open_p, close_p] if open_p else [], "market_state": "CLOSED", "is_open": False, "currency": currency, "provider": "Stooq", "quote_type": "delayed", "at": now()}
 
 
 def _frankfurter_rates():
-    # Live/near-live market quote first; ECB/Frankfurter reference is an explicit
-    # lower-frequency fallback and is never labelled as a live market tick.
+    # Multi-provider FX: 1) Yahoo Finance FX ticks, 2) ECB Frankfurter, 3) Open ExchangeRate-API
+    pairs = (("INR=X","USD/INR"),("EURINR=X","EUR/INR"),("GBPINR=X","GBP/INR"),("JPYINR=X","JPY/INR"),("AEDINR=X","AED/INR"),("SGDINR=X","SGD/INR"))
     live=[]
-    for sym,label in (("INR=X","USD/INR"),("EURINR=X","EUR/INR"),("GBPINR=X","GBP/INR"),("JPYINR=X","JPY/INR")):
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+        futs = [(label, pool.submit(_yahoo_quote, sym)) for sym, label in pairs]
+        for label, fut in futs:
+            try:
+                q = fut.result()
+                q["symbol"] = label; q["label"] = label; q["quote_type"] = "delayed"
+                live.append(q)
+            except Exception:
+                pass
+    if len(live) >= 5:
+        return live
+    have = {x["label"] for x in live}
+    try:
+        data=_market_json("https://api.frankfurter.dev/v2/rates?base=INR&quotes=USD,EUR,GBP,JPY,SGD",timeout=4)
+        labels={"USD":"USD/INR","EUR":"EUR/INR","GBP":"GBP/INR","JPY":"JPY/INR","SGD":"SGD/INR"}
+        for row in data.get("rates",[]) if isinstance(data,dict) else []:
+            q=row.get("quote") or row.get("currency"); r=row.get("rate")
+            lbl = labels.get(q, f"{q}/INR")
+            if q and r not in (None,0) and lbl not in have:
+                live.append({"symbol":lbl,"label":lbl,"price":1.0/float(r),"change":None,"currency":"INR","provider":"ECB Frankfurter","at":now(),"quote_type":"reference"})
+                have.add(lbl)
+    except Exception:
+        pass
+    if len(live) < 5:
         try:
-            q=_yahoo_quote(sym); q["symbol"]=label; q["label"]=label; live.append(q)
+            er = _market_json("https://open.er-api.com/v6/latest/INR", timeout=4)
+            rates = er.get("rates") or {}
+            for code in ("USD", "EUR", "GBP", "JPY", "AED", "SGD"):
+                lbl = f"{code}/INR"
+                r = rates.get(code)
+                if lbl not in have and r not in (None, 0):
+                    live.append({"symbol":lbl,"label":lbl,"price":1.0/float(r),"change":None,"currency":"INR","provider":"ExchangeRate-API","at":now(),"quote_type":"reference"})
+                    have.add(lbl)
         except Exception:
             pass
-    if live:
-        for q in live: q["quote_type"]="market"
-        return live
-    data=_market_json("https://api.frankfurter.dev/v2/rates?base=INR&quotes=USD,EUR,GBP,JPY",timeout=5)
-    labels={"USD":"USD/INR","EUR":"EUR/INR","GBP":"GBP/INR","JPY":"JPY/INR"}
-    out=[]
-    for row in data.get("rates",[]) if isinstance(data,dict) else []:
-        q=row.get("quote") or row.get("currency"); r=row.get("rate")
-        if q and r not in (None,0): out.append({"symbol":labels.get(q,f"{q}/INR"),"price":1.0/float(r),"change":None,"currency":"INR reference","at":now(),"quote_type":"reference"})
-    return out
+    return live
 
 
 def _bullion_prices():
     out=[]
-    # Query live Yahoo commodity futures first for gold and silver, providing real live prices,
-    # percentage changes, and real intraday sparklines.
-    for sym, label, display_name in (("GC=F", "Gold / global futures", "GOLD"), ("SI=F", "Silver / global futures", "SILVER")):
+    # Primary: Yahoo Finance global futures; Secondary: GoldPrice.org; Tertiary: Oropocket
+    for sym, label, display_name, unit in (("GC=F", "Gold / global futures", "GOLD", "USD/oz"), ("SI=F", "Silver / global futures", "SILVER", "USD/oz")):
         try:
             q = _yahoo_quote(sym)
-            q["symbol"] = label
-            q["label"] = display_name
+            q["symbol"] = label; q["label"] = display_name; q["unit"] = unit
             out.append(q)
         except Exception:
             pass
-    if not out:
-        # Fallback to Oropocket spot quotes if futures query is unreachable
+    if len(out) < 2:
         try:
-            data=_market_json("https://api.oropocket.com/public/prices",timeout=5)
+            gp = _market_json("https://data-asg.goldprice.org/dbXRates/USD", timeout=4)
+            row = (gp.get("items") or [{}])[0]
+            if not any(o["label"]=="GOLD" for o in out) and row.get("xauPrice"):
+                out.append({"symbol":"Gold / spot","label":"GOLD","price":float(row["xauPrice"]),"change":float(row["pcXau"])/100.0 if row.get("pcXau") is not None else None,"change_num":float(row["chgXau"]) if row.get("chgXau") is not None else None,"currency":"USD","unit":"USD/oz","provider":"GoldPrice.org","quote_type":"delayed","at":now()})
+            if not any(o["label"]=="SILVER" for o in out) and row.get("xagPrice"):
+                out.append({"symbol":"Silver / spot","label":"SILVER","price":float(row["xagPrice"]),"change":float(row["pcXag"])/100.0 if row.get("pcXag") is not None else None,"change_num":float(row["chgXag"]) if row.get("chgXag") is not None else None,"currency":"USD","unit":"USD/oz","provider":"GoldPrice.org","quote_type":"delayed","at":now()})
+        except Exception:
+            pass
+    if not out:
+        try:
+            data=_market_json("https://api.oropocket.com/public/prices",timeout=4)
             blob=data.get("data") if isinstance(data,dict) else data
-            if isinstance(blob,dict):
-                blob=[blob]
+            if isinstance(blob,dict): blob=[blob]
             if isinstance(blob,list):
                 for x in blob:
                     name=str((x.get("name") or x.get("metal") or x.get("symbol") or "")).lower()
                     val=x.get("sell") or x.get("price") or x.get("rate")
                     if val is None: continue
-                    if "gold" in name and not any(o["symbol"]=="Gold / India quote" for o in out): out.append({"symbol":"Gold / India quote","label":"GOLD","price":float(val),"change":None,"currency":str(x.get("currency") or "INR"),"at":now()})
-                    if "silver" in name and not any(o["symbol"]=="Silver / India quote" for o in out): out.append({"symbol":"Silver / India quote","label":"SILVER","price":float(val),"change":None,"currency":str(x.get("currency") or "INR"),"at":now()})
+                    if "gold" in name and not any(o["label"]=="GOLD" for o in out): out.append({"symbol":"Gold / India quote","label":"GOLD","price":float(val),"change":None,"currency":str(x.get("currency") or "INR"),"provider":"Oropocket","quote_type":"reference","at":now()})
+                    if "silver" in name and not any(o["label"]=="SILVER" for o in out): out.append({"symbol":"Silver / India quote","label":"SILVER","price":float(val),"change":None,"currency":str(x.get("currency") or "INR"),"provider":"Oropocket","quote_type":"reference","at":now()})
         except Exception:
             pass
     return out
@@ -2392,46 +2589,71 @@ def refresh_market(force=False):
     with MARKET_CACHE_LOCK:
         if not force and MARKET_CACHE.get("at") and t-MARKET_CACHE["at"]<MARKET_POLL_SECONDS:
             return MARKET_CACHE
-    groups=[]
-    # 1. India Key Indices
-    india_idx=[]
-    for sym,label in (("^NSEI","NIFTY 50"),("^BSESN","SENSEX"),("^NSEBANK","NIFTY BANK"),("^CNXIT","NIFTY IT")):
+
+    def _fetch_one(sym, label, stooq_sym=None, currency="", unit=""):
         try:
-            q=_yahoo_quote(sym); q["label"]=label; india_idx.append(q)
+            q=_yahoo_quote(sym); q["label"]=label
+            if unit: q["unit"]=unit
+            return q
         except Exception as exc:
-            india_idx.append({"label":label,"symbol":sym,"available":False,"error":str(exc)[:120]})
+            if stooq_sym:
+                try:
+                    q=_stooq_quote(stooq_sym, label, currency=currency)
+                    if unit: q["unit"]=unit
+                    return q
+                except Exception:
+                    pass
+            return {"label":label,"symbol":sym,"available":False,"error":str(exc)[:120]}
 
-    # 2. International & Global Indices
-    global_idx=[]
-    for sym,label in (("^GSPC","S&P 500"),("^IXIC","NASDAQ"),("^DJI","DOW JONES"),("^N225","NIKKEI 225"),("^FTSE","FTSE 100")):
-        try:
-            q=_yahoo_quote(sym); q["label"]=label; global_idx.append(q)
-        except Exception as exc:
-            global_idx.append({"label":label,"symbol":sym,"available":False,"error":str(exc)[:120]})
+    india_specs = (
+        ("^NSEI","NIFTY 50",None,"INR",""),
+        ("^BSESN","SENSEX",None,"INR",""),
+        ("^NSEBANK","NIFTY BANK",None,"INR",""),
+        ("^CNXIT","NIFTY IT",None,"INR",""),
+        ("^INDIAVIX","INDIA VIX",None,"INR",""),
+        ("^CNXAUTO","NIFTY AUTO",None,"INR",""),
+        ("^CNXPHARMA","NIFTY PHARMA",None,"INR",""),
+    )
+    global_specs = (
+        ("^GSPC","S&P 500","^spx","USD",""),
+        ("^IXIC","NASDAQ","^ndq","USD",""),
+        ("^DJI","DOW JONES","^dji","USD",""),
+        ("^FTSE","FTSE 100","^ukx","GBP",""),
+        ("^N225","NIKKEI 225","^nkx","JPY",""),
+        ("^GDAXI","DAX","^dax","EUR",""),
+        ("^HSI","HANG SENG","^hsi","HKD",""),
+    )
 
-    # 3. Currencies (INR Pairs)
-    fx=[]
-    try:
-        fx=_frankfurter_rates()
-    except Exception as exc:
-        fx=[{"label":"INR FX","available":False,"error":str(exc)[:120]}]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
+        india_futs = [pool.submit(_fetch_one, *sp) for sp in india_specs]
+        global_futs = [pool.submit(_fetch_one, *sp) for sp in global_specs]
+        fx_fut = pool.submit(_frankfurter_rates)
+        bullion_fut = pool.submit(_bullion_prices)
+        brent_fut = pool.submit(_fetch_one, "BZ=F", "Brent Crude", None, "USD", "USD/bbl")
+        wti_fut = pool.submit(_fetch_one, "CL=F", "WTI Crude", "cl.f", "USD", "USD/bbl")
+        natgas_fut = pool.submit(_fetch_one, "NG=F", "Natural Gas", "ng.f", "USD", "USD/MMBtu")
+        copper_fut = pool.submit(_fetch_one, "HG=F", "Copper", "hg.f", "USD", "USD/lb")
 
-    # 4. Bullion & Commodities
-    commodities=[]
-    try:
-        commodities=_bullion_prices()
-    except Exception as exc:
-        commodities=[{"label":"Bullion","available":False,"error":str(exc)[:120]}]
-    try:
-        oil=_yahoo_quote("BZ=F"); oil["label"]="Brent Crude"; oil["symbol"]="Brent Crude"; commodities.append(oil)
-    except Exception:
-        pass
+        india_idx = [f.result() for f in india_futs]
+        global_idx = [f.result() for f in global_futs]
+        try: fx = fx_fut.result()
+        except Exception as exc: fx = [{"label":"INR FX","available":False,"error":str(exc)[:120]}]
+        try: commodities = list(bullion_fut.result())
+        except Exception as exc: commodities = [{"label":"Bullion","available":False,"error":str(exc)[:120]}]
+        for cfut in (brent_fut, wti_fut, natgas_fut, copper_fut):
+            try:
+                citem = cfut.result()
+                if citem.get("available", True) and citem.get("price") is not None:
+                    citem["symbol"] = citem["label"]
+                    commodities.append(citem)
+            except Exception:
+                pass
 
     groups=[
-        {"id":"india","label":"INDIA","source":"NSE / BSE · latest observed","items":india_idx},
-        {"id":"global","label":"GLOBAL","source":"US & Global Exchanges · latest observed","items":global_idx},
-        {"id":"currency","label":"CURRENCY","source":"Live INR quote when available","items":fx},
-        {"id":"commodities","label":"COMMODITIES","source":"Global Futures · Bullion & Energy","items":commodities},
+        {"id":"india","label":"INDIA","source":"NSE / BSE · Yahoo Finance","items":india_idx},
+        {"id":"global","label":"GLOBAL","source":"Yahoo Finance / Stooq","items":global_idx},
+        {"id":"currency","label":"CURRENCY","source":"Yahoo / ECB / ExchangeRate-API","items":fx},
+        {"id":"commodities","label":"COMMODITIES","source":"Yahoo / GoldPrice / Stooq","items":commodities},
     ]
     available=sum(1 for g in groups if any(i.get("available",True) and i.get("price") is not None for i in g["items"]))
     cache={"at":t,"status":"live" if available else "unavailable","updated_iso":datetime.fromtimestamp(t,timezone.utc).isoformat(),"groups":groups}
@@ -2439,6 +2661,80 @@ def refresh_market(force=False):
     with SNAPSHOT_LOCK: SNAPSHOT["market"]=cache
     return cache
 
+
+
+def search_market_symbols(query: str, limit: int = 8):
+    q = clean_text(str(query or "")).strip()
+    if not q:
+        return {"ok": True, "query": q, "results": []}
+    for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
+        try:
+            url = f"https://{host}/v1/finance/search?q={urllib.parse.quote(q, safe='')}&quotesCount={max(1, min(12, limit))}&newsCount=0"
+            data = _market_json(url, timeout=4)
+            out = []
+            for item in data.get("quotes") or []:
+                sym = str(item.get("symbol") or "").strip()
+                if not sym:
+                    continue
+                name = clean_text(item.get("shortname") or item.get("longname") or sym)
+                exch = clean_text(item.get("exchDisp") or item.get("exchange") or "")
+                qtype = clean_text(item.get("quoteType") or "")
+                out.append({"symbol": sym, "name": name, "exchange": exch, "type": qtype})
+            return {"ok": True, "query": q, "results": out[:limit]}
+        except Exception:
+            pass
+    return {"ok": False, "query": q, "results": []}
+
+
+def fetch_market_history(symbol: str, range_str: str = "1mo"):
+    valid_ranges = {"1d": "5m", "5d": "15m", "1mo": "1d", "6mo": "1d", "1y": "1wk", "5y": "1mo"}
+    rng = range_str if range_str in valid_ranges else "1mo"
+    interval = valid_ranges[rng]
+    last_exc = None
+    for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
+        try:
+            url = f"https://{host}/v8/finance/chart/{urllib.parse.quote(symbol, safe='')}?range={rng}&interval={interval}&includePrePost=false"
+            data = _market_json(url, timeout=6)
+            res = ((data.get("chart") or {}).get("result") or [{}])[0]
+            meta = res.get("meta") or {}
+            ts_list = res.get("timestamp") or []
+            quotes = ((res.get("indicators") or {}).get("quote") or [{}])[0]
+            closes = quotes.get("close") or []
+            highs = quotes.get("high") or []
+            lows = quotes.get("low") or []
+            vols = quotes.get("volume") or []
+            points = []
+            for t_val, c_val in zip(ts_list, closes):
+                if c_val is not None and not (isinstance(c_val, float) and math.isnan(c_val)):
+                    points.append({"t": float(t_val), "c": float(c_val)})
+            valid_h = [float(x) for x in highs if x is not None and not (isinstance(x, float) and math.isnan(x))]
+            valid_l = [float(x) for x in lows if x is not None and not (isinstance(x, float) and math.isnan(x))]
+            valid_v = [int(x) for x in vols if x is not None and not (isinstance(x, float) and math.isnan(x))]
+            price = meta.get("regularMarketPrice")
+            prev = meta.get("previousClose") or meta.get("chartPreviousClose")
+            is_open, market_state = _is_market_open(meta)
+            return {
+                "ok": True,
+                "symbol": symbol,
+                "range": rng,
+                "interval": interval,
+                "price": float(price) if price is not None else (points[-1]["c"] if points else None),
+                "previous_close": float(prev) if prev is not None else None,
+                "high": max(valid_h) if valid_h else None,
+                "low": min(valid_l) if valid_l else None,
+                "fifty_two_week_high": float(meta["fiftyTwoWeekHigh"]) if meta.get("fiftyTwoWeekHigh") is not None else None,
+                "fifty_two_week_low": float(meta["fiftyTwoWeekLow"]) if meta.get("fiftyTwoWeekLow") is not None else None,
+                "volume": sum(valid_v) if valid_v else None,
+                "currency": meta.get("currency") or "",
+                "exchange": str(meta.get("fullExchangeName") or meta.get("exchangeName") or "").strip(),
+                "provider": "Yahoo Finance",
+                "market_state": market_state,
+                "is_open": is_open,
+                "points": points[-120:],
+            }
+        except Exception as exc:
+            last_exc = exc
+    return {"ok": False, "symbol": symbol, "range": rng, "error": str(last_exc or "History unavailable")[:120], "points": []}
 
 
 def request_market_refresh(force=False):
@@ -2616,23 +2912,28 @@ def clean_brand_name(val):
     return s
 
 
+_POS_CONFLICT_RE = re.compile(r"\b(?:confirms|confirmed|agrees|agreed|accepts|accepted|approved|approves|plans|planned|backs|supports|supported)\b", re.I)
+_NEG_CONFLICT_RE = re.compile(r"\b(?:denies|denied|rejects|rejected|refutes|refuted|dismisses|dismissed|no plans|won't|wont|rules out|ruled out)\b", re.I)
+
+
 def _conflict_pairs(rows):
-    positive={"confirms","confirmed","agrees","agreed","accepts","accepted","approved","approves","plans","planned","backs","supports","supported","will"}
-    negative={"denies","denied","rejects","rejected","refutes","refuted","dismisses","dismissed","no plans","won't","wont","not","rules out","ruled out"}
     out=[]
     prepared=[]
     for r in rows:
         r = dict(r)
         title=clean_text(r["title"] or "")
         tt=tokens(title)
-        pos=any(p in title.lower() for p in positive); neg=any(n in title.lower() for n in negative)
+        pos=bool(_POS_CONFLICT_RE.search(title))
+        neg=bool(_NEG_CONFLICT_RE.search(title))
+        if pos and neg:
+            continue
         brand=clean_brand_name(r.get("source_name") or r.get("domain") or "Source")
         prepared.append((title,tt,pos,neg,brand))
     for i,a in enumerate(prepared):
         for b in prepared[i+1:]:
-            if a[2]==b[3] or a[3]==b[2]:
+            if (a[2] and b[3]) or (a[3] and b[2]):
                 sim=token_jaccard(a[1],b[1])
-                if sim>=.14:
+                if sim>=.22:
                     out.append({"a":a[0],"b":b[0],"sources":f"{a[4]} vs. {b[4]}","similarity":round(sim,2)})
     return out[:4]
 
@@ -2658,7 +2959,7 @@ def local_ai_analysis(con,eid,evidence=None,event_override=None):
     e=event_override or con.execute("SELECT * FROM events WHERE id=?",(eid,)).fetchone()
     if not e: return None
     ev=dict(e); evidence=evidence or evidence_for_event(con,eid)
-    rows=con.execute("SELECT a.title,a.domain,a.description,a.published,s.name source_name FROM event_articles ea JOIN articles a ON a.id=ea.article_id LEFT JOIN sources s ON s.id=a.source_id WHERE ea.event_id=? ORDER BY COALESCE(a.published,a.fetched) DESC LIMIT ?",(eid,LOCAL_ANALYSIS_SNIPPETS)).fetchall()
+    rows=con.execute("SELECT a.id,a.title,a.domain,a.description,a.published,s.name source_name FROM event_articles ea JOIN articles a ON a.id=ea.article_id LEFT JOIN sources s ON s.id=a.source_id WHERE ea.event_id=? ORDER BY COALESCE(a.published,a.fetched) DESC LIMIT ?",(eid,LOCAL_ANALYSIS_SNIPPETS)).fetchall()
     
     seen_tokens=[]
     clean_articles=[]
@@ -2669,10 +2970,18 @@ def local_ai_analysis(con,eid,evidence=None,event_override=None):
         toks=content_tokens(t_clean)
         if not any(token_jaccard(toks,st)>=0.75 for st in seen_tokens):
             seen_tokens.append(toks)
-            clean_articles.append({"title":t_clean,"desc":d_clean,"domain":r["domain"] or "","source":r["source_name"] or r["domain"] or ""})
+            clean_articles.append({"id":str(r["id"] or ""),"title":t_clean,"desc":d_clean,"domain":r["domain"] or "","source":r["source_name"] or r["domain"] or ""})
 
-    primary_title=clean_articles[0]["title"] if clean_articles else clean_text(ev.get("title") or "")
-    primary_desc=clean_articles[0]["desc"] if clean_articles else clean_text(ev.get("description") or "")
+    evt_title_toks = content_tokens(ev.get("title") or "")
+    primary_aid = ev.get("primary_article_id")
+    clean_articles = [a for a in clean_articles if (a.get("id") == primary_aid) or not evt_title_toks or (len(content_tokens(a.get("title") or "") & evt_title_toks) / max(1, len(content_tokens(a.get("title") or "") | evt_title_toks)) >= 0.08)] or clean_articles
+
+    rep_art = next((a for a in clean_articles if a.get("id") == primary_aid), None)
+    if not rep_art and clean_articles:
+        rep_art = max(clean_articles, key=lambda a: len(content_tokens(a.get("title") or "") & evt_title_toks) / max(1, len(content_tokens(a.get("title") or "") | evt_title_toks)))
+
+    primary_title = clean_text(ev.get("title") or (rep_art["title"] if rep_art else ""))
+    primary_desc = (rep_art["desc"] if rep_art and rep_art.get("desc") else clean_text(ev.get("description") or ""))
 
     if primary_desc:
         p_title_lower=primary_title.lower()
@@ -2786,12 +3095,14 @@ def local_ai_analysis(con,eid,evidence=None,event_override=None):
         uncertainty_items.append("• Next steps: What happens next depends on how officials respond in the coming hours.")
     what_remains_uncertain = "\n".join(uncertainty_items)
 
-    raw_ents = ev.get("entities")
-    actors = []
-    if raw_ents:
+    actors = extract_entities(primary_title)[:5]
+    if not actors and ev.get("entities"):
         try:
-            ents = json.loads(raw_ents) if isinstance(raw_ents, str) else raw_ents
-            actors = [str(x).replace("_", " ").title() for x in ents if len(str(x)) > 2][:5]
+            ents = json.loads(ev["entities"]) if isinstance(ev["entities"], str) else ev["entities"]
+            actors = [
+                (str(x) if str(x).isupper() else str(x).replace("_", " ").title())
+                for x in ents if len(str(x)) >= 2
+            ][:5]
         except Exception:
             pass
 
@@ -2851,12 +3162,60 @@ def local_ai_analysis(con,eid,evidence=None,event_override=None):
     if velocity >= 0.45: why_brief.append("rapidly changing coverage")
     if is_india: why_brief.append("India domestic development")
 
+    # Extract verified quantitative/factual signals across corroborating articles
+    key_facts = []
+    fact_seen = set()
+    num_pat = re.compile(r"(?:₹|\$|€|£|Rs\.?\s*)?\d+(?:[.,]\d+)?(?:\s*(?:%|percent|crore|lakh|billion|million|trillion|pts|points|km|mw|gw|bps))?", re.I)
+    for art in clean_articles[:10]:
+        for cand in (art.get("desc") or "", art.get("title") or ""):
+            if not cand or len(cand) < 24:
+                continue
+            for sent in re.split(r"(?<=[.!?])\s+", cand):
+                s_clean = sent.strip()
+                if len(s_clean) < 24 or len(s_clean) > 220:
+                    continue
+                if num_pat.search(s_clean):
+                    sig_tok = frozenset(content_tokens(s_clean))
+                    if sig_tok and not any(token_jaccard(sig_tok, fs) >= 0.55 for fs in fact_seen):
+                        fact_seen.add(sig_tok)
+                        key_facts.append({"fact": s_clean.rstrip(".") + ".", "source": clean_brand_name(art.get("domain") or art.get("source") or "")})
+                        if len(key_facts) >= 4:
+                            break
+            if len(key_facts) >= 4:
+                break
+        if len(key_facts) >= 4:
+            break
+
+    # Cross-desk consensus & unique angle synthesis
+    unique_angles = []
+    base_toks = content_tokens(primary_title)
+    for art in clean_articles[1:8]:
+        atoks = content_tokens(art.get("title") or "")
+        sim = token_jaccard(base_toks, atoks) if (base_toks and atoks) else 0.0
+        if 0.08 <= sim < 0.60:
+            brand = clean_brand_name(art.get("domain") or art.get("source") or "")
+            unique_angles.append(f"{brand}: {art['title']}")
+            if len(unique_angles) >= 2:
+                break
+    if evidence["independent_sources"] >= 2:
+        consensus_note = f"{evidence['independent_sources']} independent newsrooms corroborate the core event."
+        if unique_angles:
+            consensus_note += f" Additional reporting angles: {' | '.join(unique_angles)}"
+    else:
+        consensus_note = "Single-desk initial report; awaiting independent multi-newsroom corroboration."
+
+    word_total = sum(len((a.get("title", "") + " " + a.get("desc", "")).split()) for a in clean_articles[:12])
+    read_time_min = max(1, min(8, round(max(120, word_total) / 180)))
+
     return {
         "digest":digest,
         "what_happened":what_happened,
         "why_it_matters":why_it_matters,
         "what_remains_uncertain":what_remains_uncertain,
         "key_actors":actors,
+        "key_facts":key_facts,
+        "cross_desk_consensus":consensus_note,
+        "read_time_minutes":read_time_min,
         "impact_context":impact_context,
         "summary":digest[:700],
         "why":" · ".join(why_brief[:4]),
@@ -2906,6 +3265,7 @@ def rebuild_snapshot():
     # Maintain the bounded latest index: dynamic blend of recency, multi-website corroboration, and breaking surge
     latest_lane_objs=[]
     try:
+        t_cur = now()
         con = db_read()
         art_rows = con.execute("""
             SELECT a.id, a.title, a.description, a.canonical_url, a.domain, a.image_url,
@@ -2917,18 +3277,22 @@ def rebuild_snapshot():
             FROM articles a
             LEFT JOIN event_articles ea ON ea.article_id = a.id
             LEFT JOIN events e ON e.id = ea.event_id
-            WHERE length(trim(a.title)) >= 8
+            WHERE a.published IS NOT NULL
+              AND a.published <= ?
+              AND a.published >= ?
+              AND length(trim(a.title)) >= 8
               AND NOT (a.domain = 'USGS' AND a.title LIKE 'M %')
               AND NOT (a.domain LIKE '%noaa%' OR a.source_id LIKE '%noaa%' OR a.canonical_url LIKE '%nhc.noaa.gov%')
               AND NOT (a.title LIKE 'Post-Tropical Cyclone%' OR a.title LIKE 'Hurricane Simon%' OR a.title LIKE 'Tropical Storm %' OR a.title LIKE 'Tropical Depression %')
             ORDER BY a.published DESC LIMIT 150
-        """).fetchall()
+        """, (t_cur + 300.0, t_cur - 172800.0)).fetchall()
         con.close()
 
         scored_arts = []
-        t_cur = now()
         for r in art_rows:
             d = dict(r)
+            if _is_promotional_article(d.get("title") or "", d.get("canonical_url") or "", d.get("description") or ""):
+                continue
             pub = float(d.get("published") or 0.0)
             age_h = max(0.0, (t_cur - pub) / 3600.0) if pub > 0 else 24.0
             recency = math.exp(-age_h / 4.0)
@@ -2985,8 +3349,24 @@ def rebuild_snapshot():
             "state":state
         }
     print(f"[SNAPSHOT] Rebuilt revision {rev} | duration={int((now()-t_now)*1000)}ms | events={len(all_objs)} | freshest_event={freshest_age}s ago", flush=True)
+    with SNAPSHOT_COND:
+        SNAPSHOT_COND.notify_all()
+    try:
+        cache_path = DATA_DIR / "snapshot_cache.json"
+        cache_path.write_text(json.dumps(SNAPSHOT, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    except Exception:
+        pass
     refresh_event_index()
     FEED_INVALIDATED.clear()
+    try:
+        push_candidates = list(flash_objs) + list(important_objs) + list(all_objs[:20])
+        threading.Thread(
+            target=push_service.dispatch_topic_push_for_events,
+            args=(db, DB_LOCK, push_candidates),
+            daemon=True,
+        ).start()
+    except Exception:
+        pass
 
 
 def build_home_payload(enriched, ranked_latest, important_objs, impact_objs, future, moving_objs, flash_objs=None):
@@ -3263,7 +3643,7 @@ def schedule_due_sources():
         except Exception as exc:
             print(f"[STALL-RECOVERY] {type(exc).__name__}: {str(exc)[:120]}", flush=True)
         con.commit(); con.close()
-    t=now(); src.sort(key=lambda s:(0 if s.get("tier")=="official" else 1 if s.get("tier")=="publisher" else 2,s.get("last_success") or 0))
+    t=now(); src.sort(key=lambda s:(0 if int(s.get("consecutive_failures") or 0)==0 else 1, 0 if s.get("tier")=="official" else 1 if s.get("tier")=="publisher" else 2, s.get("last_success") or 0))
     # Also evict source IDs from SOURCE_INFLIGHT if they have been there too long
     # (defensive measure in case a future callback is dropped by the executor)
     with SOURCE_INFLIGHT_LOCK:
@@ -3274,15 +3654,31 @@ def schedule_due_sources():
     # Limit concurrent discovery fetches to prevent them from starving publisher threads
     with SOURCE_INFLIGHT_LOCK:
         discovery_inflight=sum(1 for sid in SOURCE_INFLIGHT if any(s["id"]==sid and s.get("tier")=="discovery" for s in src))
-    max_discovery_concurrent=max(4, MAX_WORKERS // 4)
+    max_discovery_concurrent=1
     discovery_stagger=0.0
     for s in src:
+        with SOURCE_INFLIGHT_LOCK:
+            if len(SOURCE_INFLIGHT) >= MAX_WORKERS * 2:
+                break
         sid=s["id"]
         with SOURCE_INFLIGHT_LOCK:
             if sid in SOURCE_INFLIGHT: continue
             next_attempt=float(s.get("next_attempt_at") or 0)
             if next_attempt>0 and t<next_attempt: continue
-            last=max(s.get("last_success") or 0,s.get("last_failure") or 0); interval=max(45,int(s.get("interval_sec") or 120))
+            raw_interval=int(s.get("interval_sec") or 60)
+            tier = s.get("tier")
+            if tier == "discovery":
+                interval = max(300, min(600, raw_interval))
+            else:
+                # Adaptive dynamic interval based on observed source yield & status
+                is_hot = int(s.get("items") or 0) > 0 and int(s.get("consecutive_failures") or 0) == 0 and int(s.get("last_http_status") or 0) == 200
+                if is_hot:
+                    interval = max(15, min(45, raw_interval // 2))
+                elif int(s.get("last_http_status") or 0) == 304:
+                    interval = max(45, min(120, raw_interval))
+                else:
+                    interval = max(25, min(75, raw_interval))
+            last=max(s.get("last_success") or 0,s.get("last_failure") or 0)
             if t-last<interval: continue
             # Throttle discovery tier to avoid starving publisher/official sources
             if s.get("tier")=="discovery":
@@ -3722,33 +4118,75 @@ def article_stream(limit=60, offset=0, topic="", india=False, world=False):
     con=None
     try:
         con=db_read()
-        noaa_exclude = "AND NOT (domain LIKE '%noaa%' OR source_id LIKE '%noaa%' OR canonical_url LIKE '%nhc.noaa.gov%') AND NOT (title LIKE 'Post-Tropical Cyclone%' OR title LIKE 'Hurricane %' OR title LIKE 'Tropical Storm %' OR title LIKE 'Tropical Depression %')"
+        t_cur_stream = now()
+        max_future_ts = t_cur_stream + 300.0
+        min_latest_ts = t_cur_stream - 172800.0
+        quality_exclude = (
+            f"AND published <= {max_future_ts:.3f} "
+            "AND NOT (domain LIKE '%noaa%' OR source_id LIKE '%noaa%' OR canonical_url LIKE '%nhc.noaa.gov%') "
+            "AND NOT (title LIKE 'Post-Tropical Cyclone%' OR title LIKE 'Hurricane %' OR title LIKE 'Tropical Storm %' OR title LIKE 'Tropical Depression %') "
+            "AND NOT (title LIKE '%discount at Amazon%' OR title LIKE '%discount at Flipkart%' "
+            "OR title LIKE '%price drops to lowest%' OR title LIKE '%price drop%Flipkart%' "
+            "OR title LIKE '%price drop%Amazon%' OR title LIKE '%Flipkart sale%' "
+            "OR title LIKE '%Amazon Festival sale%' OR title LIKE '%Great Indian Festival%' "
+            "OR title LIKE '%Big Billion Day%' OR title LIKE '%available at the lowest price%' "
+            "OR title LIKE '%available under Rs%' OR title LIKE '%available under ₹%' "
+            "OR title LIKE '%discount, details here%' OR title LIKE '%check deal%' "
+            "OR title LIKE '%gets Rs % off%' OR title LIKE '%gets ₹% off%' "
+            "OR title LIKE '%gets Rs % discount%' OR title LIKE '%gets ₹% discount%' "
+            "OR title LIKE '%off, no conditions%' OR title LIKE '%deal of the day%')"
+        )
         if india:
             target_sql = f"""
-                SELECT id, published FROM articles WHERE topic IN ('India','Local') AND published IS NOT NULL AND length(trim(title))>=8 {noaa_exclude}
+                SELECT id, published, ROW_NUMBER() OVER (ORDER BY published DESC) as ord_idx FROM articles WHERE topic IN ('India','Local') AND published IS NOT NULL AND length(trim(title))>=8 {quality_exclude}
                 ORDER BY published DESC LIMIT ? OFFSET ?
             """
             target_params = [limit, offset]
         elif world:
             target_sql = f"""
-                SELECT id, published FROM articles WHERE topic IN ('World','Geopolitics','Economy','Energy','Commodities','Science','Space','Technology','AI','Climate','Weather','Health','Markets','Business','Finance','Travel','Autos','Culture') AND published IS NOT NULL AND length(trim(title))>=8 {noaa_exclude}
+                SELECT id, published, ROW_NUMBER() OVER (ORDER BY published DESC) as ord_idx FROM articles WHERE topic IN ('World','Geopolitics','Economy','Energy','Commodities','Science','Space','Technology','AI','Climate','Weather','Health','Markets','Business','Finance','Travel','Autos','Culture') AND published IS NOT NULL AND length(trim(title))>=8 {quality_exclude}
                 ORDER BY published DESC LIMIT ? OFFSET ?
             """
             target_params = [limit, offset]
         elif topic:
             topic_map={"Market":"Markets","Geopolitical":"Geopolitics"}
             topic=topic_map.get(topic,topic)
-            target_sql = f"""
-                SELECT id, published FROM articles WHERE topic=? AND published IS NOT NULL AND length(trim(title))>=8 {noaa_exclude}
-                ORDER BY published DESC LIMIT ? OFFSET ?
-            """
-            target_params = [topic, limit, offset]
+            if topic == "Sports":
+                sports_exclude = (
+                    "AND NOT (a.title LIKE '%high school%' OR a.title LIKE '%High School%' "
+                    "OR a.title LIKE '%Prep Roundup%' OR a.title LIKE '%Prep Rally%' "
+                    "OR a.title LIKE '%District Semifinal%' OR a.title LIKE '%District Quarterfinal%' "
+                    "OR a.title LIKE '%Junior Varsity%' OR a.title LIKE '% JV %' "
+                    "OR a.title LIKE '%MHSAA%' OR a.title LIKE '%IHSAA%') "
+                )
+                quality_exclude_a = quality_exclude.replace("title LIKE", "a.title LIKE").replace("domain LIKE", "a.domain LIKE").replace("source_id LIKE", "a.source_id LIKE").replace("canonical_url LIKE", "a.canonical_url LIKE")
+                # Algorithmic priority: rank dynamically by publication recency (latest)
+                # combined with multi-source cluster discussion breadth (discussed more: source_count, article_count, velocity)
+                target_sql = f"""
+                    SELECT a.id, a.published,
+                           ROW_NUMBER() OVER (
+                               ORDER BY (a.published + CASE WHEN ((coalesce(e.source_count, 1) - 1) * 7200 + (coalesce(e.article_count, 1) - 1) * 1800 + coalesce(e.velocity, 0.0) * 14400) > 86400 THEN 86400 ELSE ((coalesce(e.source_count, 1) - 1) * 7200 + (coalesce(e.article_count, 1) - 1) * 1800 + coalesce(e.velocity, 0.0) * 14400) END) DESC
+                           ) as ord_idx
+                    FROM articles a
+                    LEFT JOIN event_articles ea ON ea.article_id = a.id
+                    LEFT JOIN events e ON e.id = ea.event_id
+                    WHERE a.topic='Sports' AND a.published IS NOT NULL AND length(trim(a.title))>=8 {quality_exclude_a} {sports_exclude}
+                    ORDER BY ord_idx ASC
+                    LIMIT ? OFFSET ?
+                """
+                target_params = [limit, offset]
+            else:
+                target_sql = f"""
+                    SELECT id, published, ROW_NUMBER() OVER (ORDER BY published DESC) as ord_idx FROM articles WHERE topic=? AND published IS NOT NULL AND length(trim(title))>=8 {quality_exclude}
+                    ORDER BY published DESC LIMIT ? OFFSET ?
+                """
+                target_params = [topic, limit, offset]
         else:
             target_sql = f"""
-                SELECT id, published FROM articles WHERE published IS NOT NULL AND length(trim(title))>=8 AND NOT (domain='USGS' AND title LIKE 'M %') {noaa_exclude}
+                SELECT id, published, ROW_NUMBER() OVER (ORDER BY published DESC) as ord_idx FROM articles WHERE published IS NOT NULL AND published >= ? AND length(trim(title))>=8 AND NOT (domain='USGS' AND title LIKE 'M %') {quality_exclude}
                 ORDER BY published DESC LIMIT ? OFFSET ?
             """
-            target_params = [limit, offset]
+            target_params = [min_latest_ts, limit, offset]
 
         sql = f"""
             WITH target_articles AS ({target_sql})
@@ -3759,18 +4197,31 @@ def article_stream(limit=60, offset=0, topic="", india=False, world=False):
                    e.title event_title,e.summary event_summary,e.entities event_entities,e.locations event_locations,e.topic event_topic,
                    e.status event_status,e.last_seen event_last_seen,e.significance,e.india_relevance,
                    e.financial_relevance,e.supply_chain_relevance,e.geopolitical_relevance,e.social_relevance,
-                   e.urgency,e.authority,e.velocity,e.corroboration,e.novelty,e.source_count,e.article_count,e.latest_article_id
+                   e.urgency,e.authority,e.velocity,e.corroboration,e.novelty,e.source_count,e.article_count,e.latest_article_id,
+                   ta.ord_idx
             FROM target_articles ta
             JOIN articles a ON a.id = ta.id
             LEFT JOIN sources s ON s.id=a.source_id
             LEFT JOIN event_articles ea ON ea.article_id=a.id
             LEFT JOIN events e ON e.id=ea.event_id
-            ORDER BY a.published DESC
+            ORDER BY ta.ord_idx ASC
         """
         rows=con.execute(sql, target_params).fetchall()
         out=[]
+        seen_keys=set()
         for r in rows:
             d=dict(r)
+            title_raw = d.get("title") or ""
+            if PROMO_PATTERNS.search(title_raw) or _is_promotional_article(title_raw, d.get("canonical_url") or "", d.get("description") or ""):
+                continue
+            core_words = tuple([w for w in tokens(title_raw) if w not in STOPWORDS][:5])
+            dom = d.get("domain") or ""
+            dedup_key = core_words if len(core_words) >= 4 else ((dom, core_words) if core_words else None)
+            if dedup_key and dedup_key in seen_keys:
+                continue
+            if dedup_key:
+                seen_keys.add(dedup_key)
+
             pub=float(d.get("published") or 0)
             e_sig = d.get("significance")
             e_ind = d.get("india_relevance")
@@ -3779,6 +4230,9 @@ def article_stream(limit=60, offset=0, topic="", india=False, world=False):
             e_sup = d.get("supply_chain_relevance")
             e_soc = d.get("social_relevance")
             
+            resolved_topic = infer_topic(title_raw, d.get("topic") or "World")
+            if topic and resolved_topic != topic and topic not in ("India", "World"):
+                continue
             if e_ind is not None:
                 india_score = float(e_ind or 0)
                 sig_score = float(e_sig or 0)
@@ -3786,7 +4240,7 @@ def article_stream(limit=60, offset=0, topic="", india=False, world=False):
                 india_detail = {"score": india_score, "direct": india_score if india_score >= 0.7 else 0.0, "material": 0.0, "weak_mention": 0.0, "publisher": 0.0, "reasons": ["clustered event score"]}
             else:
                 country = (d.get("country") or d.get("source_country") or "").upper()
-                topic_val = d.get("topic") or "World"
+                topic_val = resolved_topic
                 is_in = country == "IN" or topic_val in ("India", "Local")
                 india_score = 0.92 if is_in else 0.0
                 sig_score = 0.50
@@ -3797,7 +4251,7 @@ def article_stream(limit=60, offset=0, topic="", india=False, world=False):
                 "id":d.get("article_id"),
                 "article_id":d.get("article_id"),
                 "event_id":d.get("event_id"),
-                "title":d.get("title") or "",
+                "title":title_raw,
                 "description":(d.get("description") or "")[:PRIMARY_DESCRIPTION_LIMIT],
                 "url":safe_url(d.get("canonical_url") or ""),
                 "domain":d.get("domain") or "",
@@ -3808,7 +4262,7 @@ def article_stream(limit=60, offset=0, topic="", india=False, world=False):
                 "observed_at":float(d.get("fetched") or 0),
                 "language":d.get("language") or "",
                 "country":d.get("country") or d.get("source_country") or "",
-                "topic":d.get("topic") or "World",
+                "topic":resolved_topic,
                 "tier":d.get("tier") or d.get("source_tier") or "",
                 "source":{"id":d.get("source_id"),"name":d.get("source_name") or d.get("domain") or "Unknown","domain":d.get("domain") or "","country":d.get("source_country") or "","tier":d.get("source_tier") or d.get("tier") or ""},
                 "event":{"id":d.get("event_id"),"status":d.get("event_status"),"last_seen":float(d.get("event_last_seen") or 0),"significance":sig_score,"india_relevance":india_score,"india_relevance_detail":india_detail,"world_relevance":world_score,"financial_relevance":float(d.get("financial_relevance") or 0),"supply_chain_relevance":float(d.get("supply_chain_relevance") or 0),"geopolitical_relevance":float(d.get("geopolitical_relevance") or 0),"social_relevance":float(d.get("social_relevance") or 0),"sources":int(d.get("source_count") or 0),"article_count":int(d.get("article_count") or 0),"latest_article_id":d.get("latest_article_id")}
@@ -3846,7 +4300,10 @@ def _search_temporal_predicates(query):
             hour=int(m.group(1)); minute=int(m.group(2)); ap=m.group(3)
             if ap=="pm" and hour<12: hour+=12
             if ap=="am" and hour==12: hour=0
-            predicates.append("(CAST(strftime('%H',a.published,'unixepoch') AS INTEGER)=? AND CAST(strftime('%M',a.published,'unixepoch') AS INTEGER)=?)")
+            if IS_POSTGRES:
+                predicates.append("(CAST(EXTRACT(HOUR FROM TO_TIMESTAMP(a.published)) AS INTEGER)=? AND CAST(EXTRACT(MINUTE FROM TO_TIMESTAMP(a.published)) AS INTEGER)=?)")
+            else:
+                predicates.append("(CAST(strftime('%H',a.published,'unixepoch') AS INTEGER)=? AND CAST(strftime('%M',a.published,'unixepoch') AS INTEGER)=?)")
             params.extend([hour,minute])
         except Exception: pass
     return predicates,params
@@ -3918,7 +4375,7 @@ def search_articles(query,limit=60):
     try:
         con=db_read()
         clauses=[]; params=[]
-        needles=[q.lower()]+[t for t in terms if t.lower()!=q.lower() and len(t)>3 and t.lower() not in STOPWORDS]
+        needles=[q.lower()]+[t.lower() for t in terms if t.lower()!=q.lower() and len(t)>=2 and t.lower() not in STOPWORDS]
         for needle in needles[:6]:
             like=f"%{needle.lower()}%"
             clauses.append("(lower(a.title) LIKE ? OR lower(COALESCE(a.description,'')) LIKE ? OR lower(COALESCE(a.domain,'')) LIKE ? OR lower(COALESCE(a.topic,'')) LIKE ? OR lower(COALESCE(s.name,'')) LIKE ? OR lower(COALESCE(e.title,'')) LIKE ? OR lower(COALESCE(e.summary,'')) LIKE ? OR lower(COALESCE(e.entities,'')) LIKE ? OR lower(COALESCE(e.locations,'')) LIKE ?)")
@@ -4121,13 +4578,14 @@ def suggest_events(query, limit=8):
     q=clean_text(str(query or "")).strip()
     if len(q)<1:
         return []
+    ql=q.lower()
+    raw_terms=[t for t in re.findall(r"[^\W_]+", ql, flags=re.UNICODE) if len(t)>=1][:8]
     # Prefer current snapshot so suggestions are instant and never wait on ingestion.
     with SNAPSHOT_LOCK:
         pool=list(SNAPSHOT.get("latest") or SNAPSHOT.get("events") or [])[:600]
     terms=tokens(q)
     scored=[]
     for e in pool:
-        title=clean_text(e.get("title") or "")
         hay=clean_text(" ".join([
             str(e.get("title") or ""),str(e.get("summary") or ""),str(e.get("topic") or ""),
             str(e.get("domain") or ""),str(e.get("latest_domain") or ""),
@@ -4135,29 +4593,33 @@ def suggest_events(query, limit=8):
             " ".join(str(x) for x in (e.get("locations") or [])),
             " ".join(str(x) for x in (e.get("key_phrases") or []))
         ]))
+        hay_low=hay.lower()
         hay_tokens=tokens(hay)
         hits=len(terms & hay_tokens) if terms else 0
-        prefix=1 if q.lower() in hay.lower() else 0
-        if not hits and not prefix:
+        sub_hits=sum(1 for t in raw_terms if t in hay_low)
+        prefix=1 if ql in hay_low else 0
+        all_terms=1 if (raw_terms and sub_hits==len(raw_terms)) else 0
+        if not hits and not prefix and not sub_hits:
             continue
-        score=(prefix*50)+(hits/max(1,len(terms)))*40+float(e.get("india_lens_score") or 0)*6+float(e.get("velocity") or 0)*4
+        score=(prefix*55)+(all_terms*35)+(hits/max(1,len(terms)))*35+(sub_hits/max(1,len(raw_terms)))*25+float(e.get("india_lens_score") or 0)*6+float(e.get("velocity") or 0)*4
         scored.append((score,e))
     # When an event headline is translated/summarized differently from the
     # reporting source, look directly at current article titles for suggestions.
-    if not scored:
+    if len(scored) < limit:
         con=None
         try:
             con=db_read()
             clauses=[]; params=[]
-            for t in terms or [q.lower()]:
+            for t in raw_terms[:4] or [ql]:
                 clauses.append("(lower(a.title) LIKE ? OR lower(COALESCE(a.description,'')) LIKE ?)")
                 params += [f"%{t}%",f"%{t}%"]
             sql="""SELECT DISTINCT e.id
                 FROM event_articles ea JOIN articles a ON a.id=ea.article_id
                 JOIN events e ON e.id=ea.event_id
-                WHERE e.last_seen>? AND (""" + " OR ".join(clauses) + ") ORDER BY e.last_seen DESC LIMIT 60"
+                WHERE e.last_seen>? AND (""" + " AND ".join(clauses) + ") ORDER BY e.last_seen DESC LIMIT 40"
             rows=con.execute(sql,[now()-30*86400,*params]).fetchall()
-            ids=[r["id"] for r in rows]
+            seen_ids={str(x[1].get("id")) for x in scored}
+            ids=[r["id"] for r in rows if str(r["id"]) not in seen_ids]
             if ids:
                 marks=",".join("?" for _ in ids)
                 erows=con.execute(f"SELECT * FROM events WHERE id IN ({marks})",ids).fetchall()
@@ -4646,6 +5108,79 @@ class Handler(BaseHTTPRequestHandler):
                 if data.get("event_id") and data.get("action"): queue_telemetry({**data,"at":now()}); self.send_json(202,{"ok":True}); return
             except Exception: pass
             self.send_json(400,{"ok":False}); return
+        if path=="/api/push/subscribe":
+            try:
+                n=int(self.headers.get("Content-Length","0"))
+                data=json.loads(self.rfile.read(n) or b"{}")
+                session=str(data.get("session") or "").strip()
+                sub=data.get("subscription") or {}
+                topics=data.get("subscribedTopics")
+                freq=data.get("frequency") or "frequent"
+                tprefs=data.get("topicPrefs") or {}
+                ua=str(self.headers.get("User-Agent") or "")
+                with DB_LOCK:
+                    con=db()
+                    try:
+                        res=push_service.save_subscription(con, session, sub, topics=topics, user_agent=ua, frequency=freq, topic_prefs=tprefs)
+                    finally:
+                        con.close()
+                self.send_json(200, res); return
+            except ValueError as exc:
+                self.send_json(400, {"ok": False, "error": str(exc)}); return
+            except Exception as exc:
+                self.send_json(500, {"ok": False, "error": str(exc)}); return
+        if path=="/api/push/topics":
+            try:
+                n=int(self.headers.get("Content-Length","0"))
+                data=json.loads(self.rfile.read(n) or b"{}")
+                session=str(data.get("session") or "").strip()
+                endpoint=str(data.get("endpoint") or "").strip()
+                topics=data.get("subscribedTopics") or []
+                freq=data.get("frequency")
+                tprefs=data.get("topicPrefs")
+                with DB_LOCK:
+                    con=db()
+                    try:
+                        res=push_service.update_subscription_topics(con, session, topics, endpoint=endpoint, frequency=freq, topic_prefs=tprefs)
+                    finally:
+                        con.close()
+                self.send_json(200, res); return
+            except Exception as exc:
+                self.send_json(500, {"ok": False, "error": str(exc)}); return
+        if path=="/api/push/unsubscribe":
+            try:
+                n=int(self.headers.get("Content-Length","0"))
+                data=json.loads(self.rfile.read(n) or b"{}")
+                endpoint=str(data.get("endpoint") or "").strip()
+                session=str(data.get("session") or "").strip()
+                with DB_LOCK:
+                    con=db()
+                    try:
+                        removed=push_service.delete_subscription(con, endpoint=endpoint, session=session)
+                    finally:
+                        con.close()
+                self.send_json(200, {"ok": True, "removed": removed}); return
+            except Exception as exc:
+                self.send_json(500, {"ok": False, "error": str(exc)}); return
+        if path=="/api/push/test":
+            try:
+                n=int(self.headers.get("Content-Length","0"))
+                data=json.loads(self.rfile.read(n) or b"{}")
+                sub=data.get("subscription") or {}
+                if not sub.get("endpoint"):
+                    self.send_json(400, {"ok": False, "error": "subscription required"}); return
+                payload={
+                    "title": "Aetheria · Priority Alerts Active",
+                    "body": "You will receive instant alerts when breaking news matches your tracked topics.",
+                    "icon": "/icon-192.png",
+                    "badge": "/icon-192.png",
+                    "tag": "aetheria-test-alert",
+                    "data": {"url": "/#Follow-up", "topic": "Alerts"}
+                }
+                ok, status, detail=push_service.send_web_push(sub, payload)
+                self.send_json(200 if ok else 502, {"ok": ok, "status": status, "detail": detail}); return
+            except Exception as exc:
+                self.send_json(500, {"ok": False, "error": str(exc)}); return
         self.send_json(404,{"ok":False,"error":"not found"})
     def do_HEAD(self):
         self._route_request(send_body=False)
@@ -4655,8 +5190,59 @@ class Handler(BaseHTTPRequestHandler):
 
     def _route_request(self, send_body: bool = True):
         p=urllib.parse.urlsplit(self.path); path=p.path
+        if path=="/api/stream":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache, no-store")
+            self.send_header("Connection", "keep-alive")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+            if not send_body:
+                return
+            last_rev = -1
+            try:
+                while not STOP.is_set():
+                    with SNAPSHOT_LOCK:
+                        rev = int(SNAPSHOT.get("revision") or 0)
+                        home = SNAPSHOT.get("home") or {}
+                        lead = home.get("lead") or {}
+                        payload = {
+                            "revision": rev,
+                            "freshest_event_age_seconds": SNAPSHOT.get("freshest_event_age_seconds", 0),
+                            "lead_id": lead.get("id") or "",
+                            "lead_title": lead.get("title") or "",
+                            "lead_topic": lead.get("topic") or "",
+                            "flash_count": len(home.get("flash") or []),
+                        }
+                    if rev != last_rev:
+                        last_rev = rev
+                        msg = f"event: snapshot\ndata: {json.dumps(payload, ensure_ascii=False, separators=(',',':'))}\n\n".encode("utf-8")
+                        self.wfile.write(msg)
+                        self.wfile.flush()
+                    with SNAPSHOT_COND:
+                        SNAPSHOT_COND.wait(timeout=15.0)
+                    if STOP.is_set():
+                        break
+                    self.wfile.write(b": keepalive\n\n")
+                    self.wfile.flush()
+            except Exception:
+                return
+            return
         if path=="/api/version":
             self.send_json(200,{"ok":True,"version":VERSION,"build":"world-experience","started_at":STARTED_AT},send_body=send_body); return
+        if path=="/api/push/vapid-public-key":
+            self.send_json(200,{"ok":True,"publicKey":push_service.get_vapid_public_key(),"configured":True},send_body=send_body); return
+        if path=="/api/push/topics":
+            qs=urllib.parse.parse_qs(p.query)
+            session=(qs.get("session") or [""])[0]
+            endpoint=(qs.get("endpoint") or [""])[0]
+            with DB_LOCK:
+                con=db()
+                try:
+                    topics=push_service.get_subscription_topics(con, session, endpoint=endpoint)
+                finally:
+                    con.close()
+            self.send_json(200,{"ok":True,"subscribedTopics":topics},send_body=send_body); return
         if path=="/api/health":
             if not STARTUP_STATE.get("ready"):
                 self.send_json(200,{"ok":True,"version":VERSION,"state":{"ready":False,"startup":"error" if STARTUP_STATE.get("error") else "initializing","error":STARTUP_STATE.get("error")}},send_body=send_body); return
@@ -4671,7 +5257,12 @@ class Handler(BaseHTTPRequestHandler):
             has_events=bool(snap.get("events"))
             sys_st=snap.get("state") or system_state()
             is_ready=has_events or bool(sys_st.get("ready"))
-            payload={"ok":is_ready,"version":VERSION,"ready":is_ready,"warming_up":not is_ready,"revision":snap.get("revision",0),"updated":datetime.now(timezone.utc).isoformat(),"events":snap.get("events",[]),"flash":snap.get("flash",[]),"important":snap.get("important",[]),"impact":snap.get("impact",[]),"latest":snap.get("latest",[]),"moving":snap.get("moving",[]),"sections":snap.get("sections",[]),"categories":snap.get("categories",[]),"future":snap.get("future",[]),"market":snap.get("market",{}),"home":snap.get("home",{}),"state":sys_st}
+            qs=urllib.parse.parse_qs(p.query)
+            compact=str((qs.get("compact") or ["0"])[0]).lower() in {"1","true","yes"}
+            if compact:
+                payload={"ok":is_ready,"version":VERSION,"ready":is_ready,"warming_up":not is_ready,"revision":snap.get("revision",0),"updated":datetime.now(timezone.utc).isoformat(),"latest":(snap.get("latest") or [])[:12],"categories":snap.get("categories",[]),"future":snap.get("future",[]),"market":snap.get("market",{}),"home":snap.get("home",{}),"state":sys_st}
+            else:
+                payload={"ok":is_ready,"version":VERSION,"ready":is_ready,"warming_up":not is_ready,"revision":snap.get("revision",0),"updated":datetime.now(timezone.utc).isoformat(),"events":snap.get("events",[]),"flash":snap.get("flash",[]),"important":snap.get("important",[]),"impact":snap.get("impact",[]),"latest":snap.get("latest",[]),"moving":snap.get("moving",[]),"sections":snap.get("sections",[]),"categories":snap.get("categories",[]),"future":snap.get("future",[]),"market":snap.get("market",{}),"home":snap.get("home",{}),"state":sys_st}
             self.send_json(200,payload,rev,send_body=send_body); return
         if path=="/api/articles":
             qs=urllib.parse.parse_qs(p.query)
@@ -4712,8 +5303,32 @@ class Handler(BaseHTTPRequestHandler):
         if path=="/api/ready":
             with SNAPSHOT_LOCK: ready=bool(SNAPSHOT.get("events"))
             self.send_json(200,{"ok":ready,"version":VERSION,"snapshot_revision":SNAPSHOT.get("revision",0),"events":len(SNAPSHOT.get("events",[]))},send_body=send_body); return
+        if path=="/api/market/search":
+            q=(urllib.parse.parse_qs(p.query).get("q") or [""])[0].strip()
+            self.send_json(200,search_market_symbols(q),send_body=send_body); return
+        if path=="/api/market/history":
+            qs=urllib.parse.parse_qs(p.query)
+            sym=(qs.get("symbol") or [""])[0].strip()
+            rng=(qs.get("range") or ["1mo"])[0].strip()
+            if not sym:
+                self.send_json(400,{"ok":False,"error":"symbol required"},send_body=send_body); return
+            self.send_json(200,fetch_market_history(sym,rng),send_body=send_body); return
         if path=="/api/market":
-            self.send_json(200,{"ok":True,**request_market_refresh(force=False)},send_body=send_body); return
+            qs=urllib.parse.parse_qs(p.query)
+            custom_raw=(qs.get("symbols") or [""])[0]
+            payload=request_market_refresh(force=False)
+            if custom_raw:
+                syms=[s.strip()[:24] for s in custom_raw.split(",") if s.strip()][:8]
+                custom_items=[]
+                with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+                    futs=[(s, pool.submit(_yahoo_quote, s)) for s in syms]
+                    for s, fut in futs:
+                        try:
+                            q=fut.result(); q["label"]=q.get("symbol") or s; custom_items.append(q)
+                        except Exception as exc:
+                            custom_items.append({"label":s,"symbol":s,"available":False,"error":str(exc)[:80]})
+                payload={**payload,"custom_items":custom_items}
+            self.send_json(200,{"ok":True,**payload},send_body=send_body); return
         if path=="/api/intelligence/status":
             self.send_json(200,{"ok":True,**intelligence_status()},send_body=send_body); return
         if path=="/api/deployment":
@@ -4755,7 +5370,26 @@ class Handler(BaseHTTPRequestHandler):
             if not str(target).startswith(str(WEB_DIR.resolve())) or not target.is_file():
                 target = WEB_DIR / "index.html"
         ct = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "application/javascript; charset=utf-8", ".json": "application/json; charset=utf-8", ".webmanifest": "application/manifest+json", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".png": "image/png"}.get(target.suffix, "application/octet-stream")
-        data=target.read_bytes(); self.send_response(200); self.send_header("Content-Type",ct); self.send_header("Cache-Control","no-cache, no-store, must-revalidate"); self.send_header("Pragma","no-cache"); self.send_header("Expires","0"); self.send_header("Content-Length",str(len(data))); self.end_headers()
+        data=target.read_bytes()
+        accept=str(self.headers.get("Accept-Encoding","") if hasattr(self,"headers") and self.headers else "").lower()
+        compressible=target.suffix in (".html",".css",".js",".json",".webmanifest",".svg")
+        use_gzip=compressible and ("gzip" in accept) and len(data)>1024
+        if use_gzip:
+            data=gzip.compress(data,compresslevel=6)
+        self.send_response(200)
+        self.send_header("Content-Type",ct)
+        if target.name == "sw.js":
+            self.send_header("Cache-Control","no-cache, must-revalidate")
+            self.send_header("Service-Worker-Allowed", "/")
+        elif target.suffix in (".png",".ico",".svg",".webmanifest") or "v=" in p.query:
+            self.send_header("Cache-Control","public, max-age=86400")
+        else:
+            self.send_header("Cache-Control","no-cache, must-revalidate")
+        if use_gzip:
+            self.send_header("Content-Encoding","gzip")
+            self.send_header("Vary","Accept-Encoding")
+        self.send_header("Content-Length",str(len(data)))
+        self.end_headers()
         if send_body:
             self.wfile.write(data)
         return
@@ -4793,13 +5427,32 @@ def _open_local_browser_when_ready(url, expected_version=VERSION, timeout=30.0):
 
 def _initialize_runtime():
     """Run migrations and feed preparation after HTTP has started serving."""
-    global SOURCE_CONFIG_MTIME
+    global SOURCE_CONFIG_MTIME, SNAPSHOT
     t0 = time.monotonic()
     try:
         init_db()
         sync_sources()
         try: SOURCE_CONFIG_MTIME=SOURCES_FILE.stat().st_mtime
         except Exception: SOURCE_CONFIG_MTIME=0
+
+        # Instant warm-boot from persisted snapshot cache so first page load is immediate
+        cache_path = DATA_DIR / "snapshot_cache.json"
+        if cache_path.exists():
+            try:
+                cached_snap = json.loads(cache_path.read_text(encoding="utf-8"))
+                if isinstance(cached_snap, dict) and cached_snap.get("events"):
+                    with SNAPSHOT_LOCK:
+                        SNAPSHOT = cached_snap
+                    STARTUP_STATE.update({"ready": True, "error": None})
+                    print(f" INITIAL SNAPSHOT: WARM-BOOTED from cache ({len(cached_snap['events'])} events) in {time.monotonic()-t0:.2f}s", flush=True)
+            except Exception:
+                pass
+
+        threading.Thread(target=maintenance_loop,daemon=True,name="aetheria-maintenance").start()
+        threading.Thread(target=telemetry_loop,daemon=True,name="aetheria-telemetry").start()
+        threading.Thread(target=market_loop,daemon=True,name="aetheria-market").start()
+        threading.Thread(target=catalog_loop,daemon=True,name="aetheria-catalog").start()
+
         try:
             n_merged = consolidate_fragmented_events(window_hours=36)
             if n_merged > 0:
@@ -4814,10 +5467,6 @@ def _initialize_runtime():
         except Exception as exc:
             print(f" INITIAL SNAPSHOT: deferred ({type(exc).__name__}: {str(exc)[:160]})",flush=True)
         STARTUP_STATE.update({"ready":True,"error":None})
-        threading.Thread(target=maintenance_loop,daemon=True,name="aetheria-maintenance").start()
-        threading.Thread(target=telemetry_loop,daemon=True,name="aetheria-telemetry").start()
-        threading.Thread(target=market_loop,daemon=True,name="aetheria-market").start()
-        threading.Thread(target=catalog_loop,daemon=True,name="aetheria-catalog").start()
     except Exception as exc:
         STARTUP_STATE.update({"ready":False,"error":f"{type(exc).__name__}: {str(exc)[:240]}"})
         print(f" STARTUP ERROR: {STARTUP_STATE['error']}",flush=True)

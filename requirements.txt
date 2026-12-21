@@ -1,3 +1,5 @@
 # Aetheria Production Dependencies
 # PostgreSQL adapter for cloud persistence (Render, Neon, Supabase)
 psycopg2-binary>=2.9.9
+# Web Push VAPID ES256 & AES-128-GCM encryption
+cryptography>=42.0.0
