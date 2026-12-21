@@ -124,11 +124,18 @@ def init_push_tables(con) -> None:
             last_notified_at REAL DEFAULT 0
         )
     """)
+    is_pg = bool(getattr(con, "is_postgres", False))
     for col, ddl in (("frequency", "TEXT NOT NULL DEFAULT 'frequent'"), ("topic_prefs", "TEXT NOT NULL DEFAULT '{}'")):
         try:
-            con.execute(f"ALTER TABLE push_subscriptions ADD COLUMN {col} {ddl}")
+            if is_pg:
+                con.execute(f"ALTER TABLE push_subscriptions ADD COLUMN IF NOT EXISTS {col} {ddl}")
+            else:
+                con.execute(f"ALTER TABLE push_subscriptions ADD COLUMN {col} {ddl}")
         except Exception:
-            pass
+            try:
+                con.rollback()
+            except Exception:
+                pass
     con.execute("CREATE INDEX IF NOT EXISTS idx_push_sub_session ON push_subscriptions(session)")
     con.execute("""
         CREATE TABLE IF NOT EXISTS push_dispatch_log(
