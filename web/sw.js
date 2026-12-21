@@ -1,7 +1,7 @@
 /* Aetheria Service Worker — Offline Caching & Topic-Priority Web Push */
-const SHELL_CACHE = 'aetheria-shell-v31';
-const NEWS_CACHE = 'aetheria-news-v31';
-const MEDIA_CACHE = 'aetheria-media-v31';
+const SHELL_CACHE = 'aetheria-shell-v32';
+const NEWS_CACHE = 'aetheria-news-v32';
+const MEDIA_CACHE = 'aetheria-media-v32';
 
 const MAX_NEWS_CACHE_ENTRIES = 30;
 const MAX_MEDIA_CACHE_ENTRIES = 60;
@@ -9,7 +9,7 @@ const MAX_MEDIA_CACHE_ENTRIES = 60;
 const SHELL_ASSETS = [
   '/',
   '/index.html',
-  '/app.js?v=30.8',
+  '/app.js?v=30.9',
   '/manifest.webmanifest',
   '/icon-192.png',
   '/icon-512.png',
@@ -213,7 +213,22 @@ self.addEventListener('push', (event) => {
     options.image = payload.image;
   }
 
-  event.waitUntil(self.registration.showNotification(title, options));
+  event.waitUntil(
+    Promise.all([
+      self.registration.showNotification(title, options).then(() => {
+        fetch('/api/push/ack', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ event_id: options.data.event_id, stage: 'notification_shown' })
+        }).catch(() => {});
+      }),
+      fetch('/api/push/ack', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ event_id: options.data.event_id, stage: 'sw_received' })
+      }).catch(() => {})
+    ])
+  );
 });
 
 /* Deep-Link Notification Click Handler */
@@ -224,7 +239,13 @@ self.addEventListener('notificationclick', (event) => {
   const targetUrl = new URL(data.url || '/#Home', self.location.origin).href;
 
   event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (clientList) => {
+    Promise.all([
+      fetch('/api/push/ack', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ event_id: data.event_id || '', stage: 'notification_clicked' })
+      }).catch(() => {}),
+      self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (clientList) => {
       for (const client of clientList) {
         if (client.url.startsWith(self.location.origin) && 'focus' in client) {
           await client.focus();

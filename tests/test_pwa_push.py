@@ -202,6 +202,47 @@ def test_llm_service_honest_fallback_and_no_fabricated_templates():
     assert "Police say the gathering lacked permission" not in server_text
 
 
+def test_zero_external_llm_urls_allowed():
+    import llm_service
+    assert llm_service.is_private_or_local_url("http://127.0.0.1:11434") is True
+    assert llm_service.is_private_or_local_url("https://laptop.tailnet.ts.net") is True
+    assert llm_service.is_private_or_local_url("https://api.openai.com/v1") is False
+    assert llm_service.is_private_or_local_url("https://generativelanguage.googleapis.com") is False
+    assert llm_service.is_private_or_local_url("https://api.anthropic.com") is False
+
+
+def test_push_outbox_idempotency_and_telemetry(tmp_path):
+    db_path = tmp_path / "outbox.db"
+    conn = sqlite3.connect(str(db_path))
+    conn.row_factory = sqlite3.Row
+    push_service.init_push_tables(conn)
+
+    ok1 = push_service.enqueue_push_outbox(
+        conn,
+        endpoint="https://push.example.com/e1",
+        event_id="evt_1",
+        topic="India",
+        payload={"title": "Test", "body": "Body"},
+        idempotency_key="idem-1",
+    )
+    ok2 = push_service.enqueue_push_outbox(
+        conn,
+        endpoint="https://push.example.com/e1",
+        event_id="evt_1",
+        topic="India",
+        payload={"title": "Test", "body": "Body"},
+        idempotency_key="idem-1",
+    )
+    assert ok1 is True and ok2 is True
+    cnt = conn.execute("SELECT COUNT(*) FROM push_outbox WHERE idempotency_key='idem-1'").fetchone()[0]
+    assert cnt == 1
+
+    push_service.record_delivery_telemetry(conn, "evt_1", "sw_received", "https://push.example.com/e1")
+    t_cnt = conn.execute("SELECT COUNT(*) FROM push_delivery_telemetry WHERE stage='sw_received'").fetchone()[0]
+    assert t_cnt == 1
+    conn.close()
+
+
 def test_postgres_sql_safety_and_diagnostics_fields():
     src = (ROOT / "server.py").read_text(encoding="utf-8")
     assert "MAX(0.0," not in src

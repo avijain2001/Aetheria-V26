@@ -3357,11 +3357,10 @@ def rebuild_snapshot():
     FEED_INVALIDATED.clear()
     try:
         push_candidates = list(flash_objs) + list(important_objs) + list(all_objs[:20])
-        threading.Thread(
-            target=push_service.dispatch_topic_push_for_events,
-            args=(db, DB_LOCK, push_candidates),
-            daemon=True,
-        ).start()
+        def _run_push_dispatch():
+            push_service.dispatch_topic_push_for_events(db, DB_LOCK, push_candidates)
+            push_service.process_push_outbox(db, DB_LOCK, 20)
+        threading.Thread(target=_run_push_dispatch, daemon=True).start()
     except Exception:
         pass
 
@@ -5295,6 +5294,23 @@ class Handler(BaseHTTPRequestHandler):
                     finally:
                         con.close()
                 self.send_json(200 if ok else 502, {"ok": ok, "acceptedByProvider": ok, "status": status, "detail": detail, "expired": status in (404, 410)}); return
+            except Exception as exc:
+                self.send_json(500, {"ok": False, "error": str(exc)}); return
+        if path=="/api/push/ack":
+            try:
+                n=int(self.headers.get("Content-Length","0"))
+                data=json.loads(self.rfile.read(n) or b"{}")
+                eid=str(data.get("event_id") or "").strip()
+                stage=str(data.get("stage") or "").strip()
+                ep=str(data.get("endpoint") or "").strip()
+                with DB_LOCK:
+                    con=db()
+                    try:
+                        push_service.record_delivery_telemetry(con, eid, stage, ep)
+                        con.commit()
+                    finally:
+                        con.close()
+                self.send_json(200, {"ok": True}); return
             except Exception as exc:
                 self.send_json(500, {"ok": False, "error": str(exc)}); return
         self.send_json(404,{"ok":False,"error":"not found"})

@@ -225,6 +225,33 @@ def init_push_tables(con) -> None:
             PRIMARY KEY(endpoint, event_id)
         )
     """)
+    con.execute("""
+        CREATE TABLE IF NOT EXISTS push_outbox(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            endpoint TEXT NOT NULL,
+            event_id TEXT NOT NULL,
+            topic TEXT NOT NULL DEFAULT 'Breaking',
+            payload_json TEXT NOT NULL,
+            idempotency_key TEXT UNIQUE NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            attempts INTEGER NOT NULL DEFAULT 0,
+            next_retry_at REAL NOT NULL DEFAULT 0,
+            http_status INTEGER DEFAULT 0,
+            last_error TEXT DEFAULT '',
+            created_at REAL,
+            updated_at REAL
+        )
+    """)
+    con.execute("CREATE INDEX IF NOT EXISTS idx_push_outbox_status ON push_outbox(status, next_retry_at)")
+    con.execute("""
+        CREATE TABLE IF NOT EXISTS push_delivery_telemetry(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            event_id TEXT DEFAULT '',
+            endpoint TEXT DEFAULT '',
+            stage TEXT NOT NULL,
+            created_at REAL
+        )
+    """)
 
 
 def normalize_topics(topics: Any) -> List[str]:
@@ -750,3 +777,106 @@ def dispatch_topic_push_for_events(db_factory, db_lock, events: List[Dict[str, A
                 con.close()
 
     return sent_count
+
+
+def record_delivery_telemetry(con, event_id: str, stage: str, endpoint: str = "") -> None:
+    allowed = {
+        "permission_granted", "subscription_saved", "job_created",
+        "dispatcher_attempted", "provider_accepted", "provider_rejected",
+        "sw_received", "notification_shown", "notification_clicked", "story_opened",
+    }
+    st = str(stage or "").strip().lower()
+    if st not in allowed:
+        return
+    con.execute(
+        "INSERT INTO push_delivery_telemetry(event_id, endpoint, stage, created_at) VALUES(?,?,?,?)",
+        (str(event_id or "")[:120], str(endpoint or "")[:240], st, time.time()),
+    )
+
+
+def enqueue_push_outbox(con, endpoint: str, event_id: str, topic: str, payload: Dict[str, Any], idempotency_key: str) -> bool:
+    now_ts = time.time()
+    try:
+        con.execute(
+            """INSERT INTO push_outbox(endpoint, event_id, topic, payload_json, idempotency_key, status, attempts, next_retry_at, created_at, updated_at)
+               VALUES(?,?,?,?,?,'pending',0,?,?,?) ON CONFLICT(idempotency_key) DO NOTHING""",
+            (endpoint, str(event_id), str(topic), json.dumps(payload, ensure_ascii=False), str(idempotency_key), now_ts, now_ts, now_ts),
+        )
+        record_delivery_telemetry(con, event_id, "job_created", endpoint)
+        return True
+    except Exception:
+        return False
+
+
+def process_push_outbox(db_factory, db_lock, max_batch: int = 20) -> int:
+    now_ts = time.time()
+    claimed: List[Dict[str, Any]] = []
+    with db_lock:
+        con = db_factory()
+        try:
+            rows = con.execute(
+                """SELECT o.id, o.endpoint, o.event_id, o.topic, o.payload_json, o.attempts,
+                          s.p256dh, s.auth
+                   FROM push_outbox o
+                   JOIN push_subscriptions s ON s.endpoint = o.endpoint
+                   WHERE o.status IN ('pending', 'retry') AND o.next_retry_at <= ?
+                   ORDER BY o.created_at ASC LIMIT ?""",
+                (now_ts, max(1, int(max_batch))),
+            ).fetchall()
+            for r in rows:
+                cur = con.execute(
+                    "UPDATE push_outbox SET status='processing', updated_at=? WHERE id=? AND status IN ('pending','retry')",
+                    (now_ts, r["id"]),
+                )
+                if getattr(cur, "rowcount", 1) > 0:
+                    claimed.append(dict(r))
+            con.commit()
+        finally:
+            con.close()
+
+    delivered = 0
+    for job in claimed:
+        ep = job["endpoint"]
+        eid = job["event_id"]
+        try:
+            payload = json.loads(job["payload_json"])
+        except Exception:
+            payload = {"title": "Aetheria Intelligence", "body": "New update available."}
+
+        ok, status, detail = send_web_push(
+            {"endpoint": ep, "p256dh": job["p256dh"], "auth": job["auth"]},
+            payload,
+        )
+        attempts = int(job.get("attempts") or 0) + 1
+        with db_lock:
+            con = db_factory()
+            try:
+                record_delivery_telemetry(con, eid, "dispatcher_attempted", ep)
+                if ok:
+                    delivered += 1
+                    con.execute(
+                        "UPDATE push_outbox SET status='accepted', attempts=?, http_status=?, last_error='', updated_at=? WHERE id=?",
+                        (attempts, status, time.time(), job["id"]),
+                    )
+                    record_delivery_telemetry(con, eid, "provider_accepted", ep)
+                    record_dispatch_result(con, ep, True, status, detail)
+                elif status in (404, 410):
+                    con.execute(
+                        "UPDATE push_outbox SET status='expired', attempts=?, http_status=?, last_error=?, updated_at=? WHERE id=?",
+                        (attempts, status, detail[:240], time.time(), job["id"]),
+                    )
+                    record_delivery_telemetry(con, eid, "provider_rejected", ep)
+                    delete_subscription(con, endpoint=ep)
+                else:
+                    next_status = "failed" if attempts >= 3 else "retry"
+                    backoff = 60 * (2 ** min(attempts, 4))
+                    con.execute(
+                        "UPDATE push_outbox SET status=?, attempts=?, next_retry_at=?, http_status=?, last_error=?, updated_at=? WHERE id=?",
+                        (next_status, attempts, time.time() + backoff, status, detail[:240], time.time(), job["id"]),
+                    )
+                    record_delivery_telemetry(con, eid, "provider_rejected", ep)
+                    record_dispatch_result(con, ep, False, status, detail)
+                con.commit()
+            finally:
+                con.close()
+    return delivered

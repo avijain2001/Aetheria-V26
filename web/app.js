@@ -459,47 +459,41 @@
     } catch (_) {}
 
     let idx = 0;
-    let spokeViaNative = false;
+    const hasNativeTTS = ('speechSynthesis' in window && typeof SpeechSynthesisUtterance === 'function');
+    if (!hasNativeTTS) {
+      announceAction('Voice playback is not supported in this browser.', 'error');
+      stopSpeech();
+      return;
+    }
     const speakNext = () => {
       if (idx >= chunks.length || audioState.text !== clean) {
         stopSpeech();
         return;
       }
       audioState.progress = Math.min(100, Math.round(((idx + 1) / chunks.length) * 100));
+      const tEl2 = $('audioBarTitle');
+      if (tEl2) tEl2.textContent = `${title} (${idx + 1}/${chunks.length})`;
       updateAudioBarUI();
       try {
-        if ('speechSynthesis' in window && typeof SpeechSynthesisUtterance === 'function') {
-          const chunkText = chunks[idx];
-          const utter = new SpeechSynthesisUtterance(chunkText);
-          utter.rate = rate;
-          const v = pickPreferredVoice(chunkText);
-          if (v) utter.voice = v;
-          const chunkStart = Date.now();
-          utter.onend = () => {
-            if (Date.now() - chunkStart > 400) {
-              spokeViaNative = true;
-              idx += 1;
-              speakNext();
-            }
-          };
-          utter.onerror = (ev) => {
-            if (ev?.error === 'canceled' || ev?.error === 'interrupted') return;
-          };
-          window.speechSynthesis.speak(utter);
-        }
-      } catch (_) {}
+        const chunkText = chunks[idx];
+        const utter = new SpeechSynthesisUtterance(chunkText);
+        utter.rate = rate;
+        const v = pickPreferredVoice(chunkText);
+        if (v) utter.voice = v;
+        utter.onend = () => {
+          idx += 1;
+          speakNext();
+        };
+        utter.onerror = (ev) => {
+          if (ev?.error === 'canceled' || ev?.error === 'interrupted') return;
+          stopSpeech();
+        };
+        window.speechSynthesis.speak(utter);
+      } catch (_) {
+        stopSpeech();
+      }
     };
     speakNext();
-    const fallbackMs = Math.max(5000, (clean.split(/\s+/).length / (2.5 * rate)) * 1000);
-    const started = Date.now();
-    audioState.timer = setInterval(() => {
-      if (!audioState.paused && !spokeViaNative) {
-        const pct = Math.min(100, ((Date.now() - started) / fallbackMs) * 100);
-        audioState.progress = Math.max(audioState.progress, pct);
-        updateAudioBarUI();
-        if (pct >= 100) stopSpeech();
-      }
-    }, 400);
   }
 
   function getReadingHistory() {
@@ -3289,7 +3283,7 @@
     const installBtn = $('pwaInstallAction');
     if (!window.isSecureContext) {
       if (msg) {
-        msg.innerHTML = 'Lock-screen alerts &amp; Home Screen install require <strong>HTTPS</strong>. Open via your <strong>https://</strong> / Tailscale link.';
+        msg.innerHTML = 'Aetheria is running on a local HTTP address. Home Screen installation and Web Push require a secure <strong>HTTPS</strong> address. Use the configured Tailscale HTTPS link or production website.';
       }
       if (installBtn) installBtn.hidden = true;
     } else {
@@ -3821,7 +3815,7 @@
     if (pushBar) {
       const perm = ('Notification' in window) ? Notification.permission : 'unsupported';
       const status = !window.isSecureContext
-        ? 'Web Push requires HTTPS on mobile'
+        ? 'Local HTTP — use Tailscale HTTPS or production URL'
         : perm === 'granted' && state.pushSubscribed
           ? 'Lock-screen push active'
           : isIOS() && !isStandaloneMode()

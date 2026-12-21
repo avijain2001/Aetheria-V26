@@ -18,9 +18,9 @@ services:
         sync: false
       - key: VAPID_SUBJECT
         sync: false
-      - key: AETHERIA_LLM_PROVIDER
+      - key: AETHERIA_LOCAL_LLM_URL
         sync: false
-      - key: AETHERIA_LLM_MODEL
+      - key: AETHERIA_LOCAL_LLM_MODEL
         sync: false
-      - key: AETHERIA_LLM_API_KEY
-        sync: false
+      - key: AETHERIA_INSTALL_URL
+        value: https://aetheria-v26.onrender.com/
