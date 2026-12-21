@@ -89,6 +89,16 @@ INDIA_REGIONS: Dict[str, Dict[str, Any]] = {
     "Dadra and Nagar Haveli and Daman and Diu": {"type": "UT", "keywords": ["daman", "diu", "silvassa", "dadra"]},
 }
 
+_KW_TO_STATE: Dict[str, str] = {}
+for _st_name, _st_meta in INDIA_REGIONS.items():
+    for _kw in _st_meta["keywords"]:
+        _KW_TO_STATE[_kw] = _st_name
+_INDIA_REGION_RE = re.compile(
+    r"\b(" + "|".join(re.escape(k) for k in sorted(_KW_TO_STATE.keys(), key=len, reverse=True)) + r")\b",
+    re.I,
+)
+_COVERAGE_CACHE: Dict[str, Any] = {"ts": 0.0, "data": None}
+
 
 def init_graph_tables(con) -> None:
     """Create PostgreSQL/SQLite-compatible World Graph tables."""
@@ -311,6 +321,49 @@ def get_event_graph(con, eid: str) -> Dict[str, Any]:
     return {"event_id": eid, "relationships": [dict(r) for r in rels]}
 
 
+def build_in_memory_event_graph(event_row: Dict[str, Any], extract_entities_fn) -> Dict[str, Any]:
+    """Compute entity relationships in memory without acquiring DB_LOCK on read requests."""
+    eid = str(event_row.get("id") or "")
+    title = str(event_row.get("title") or "")
+    raw_entities: List[str] = []
+    try:
+        stored = json.loads(event_row.get("entities") or "[]")
+        if isinstance(stored, list):
+            raw_entities.extend(str(x) for x in stored if x)
+    except Exception:
+        pass
+    if not raw_entities and title:
+        raw_entities = extract_entities_fn(title)
+    resolved: List[Tuple[str, str, str]] = []
+    seen = set()
+    for raw in raw_entities[:10]:
+        canon, etype, _ = resolve_entity_canonical(raw)
+        if canon and len(canon) >= 2 and canon.lower() not in seen:
+            seen.add(canon.lower())
+            resolved.append((_entity_id(canon), canon, etype))
+    rels = []
+    for i, (sid, sname, stype) in enumerate(resolved):
+        for tid, tname, ttype in resolved[i + 1 : i + 4]:
+            rel_type = "CO_OCCURS_WITH"
+            if stype == "company" and ttype in ("institution", "court", "policy_law"):
+                rel_type = "REGULATED_OR_AFFECTED_BY"
+            elif stype == "court" and ttype == "policy_law":
+                rel_type = "CONCERNS_LEGISLATION"
+            elif stype == "institution" and ttype == "location_india":
+                rel_type = "ACTS_IN_REGION"
+            rels.append({
+                "source_entity_id": sid,
+                "source_name": sname,
+                "source_type": stype,
+                "relation_type": rel_type,
+                "target_entity_id": tid,
+                "target_name": tname,
+                "target_type": ttype,
+                "evidence_event_id": eid,
+            })
+    return {"event_id": eid, "relationships": rels}
+
+
 # ---------------------------------------------------------------------------
 # Module 1: Trust & Provenance Centre + Claim-Level Attribution
 # ---------------------------------------------------------------------------
@@ -502,19 +555,22 @@ def assess_event_media(article_rows: List[Dict[str, Any]], event_row: Dict[str, 
 # ---------------------------------------------------------------------------
 def classify_india_region(text: str) -> Optional[str]:
     """Identify the specific Indian State/UT from text without collapsing into generic North/South India."""
-    low = f" {(text or '').lower()} "
-    for state_name, meta in INDIA_REGIONS.items():
-        for kw in meta["keywords"]:
-            if re.search(rf"\b{re.escape(kw)}\b", low):
-                return state_name
-    return None
+    if not text:
+        return None
+    m = _INDIA_REGION_RE.search(text)
+    if not m:
+        return None
+    return _KW_TO_STATE.get(m.group(1).lower())
 
 
 def compute_india_coverage_matrix(con) -> Dict[str, Any]:
     """Measure source count, language coverage, recent volume, and coverage gaps per Indian State/UT."""
-    cutoff = time.time() - 7 * 86400
+    now_ts = time.time()
+    if _COVERAGE_CACHE["data"] is not None and (now_ts - _COVERAGE_CACHE["ts"]) < 120.0:
+        return _COVERAGE_CACHE["data"]
+    cutoff = now_ts - 7 * 86400
     sources = [dict(r) for r in con.execute("SELECT id, name, state_name, region, city, language, country, tier, enabled, last_success, failures FROM sources WHERE enabled=1").fetchall()]
-    arts = [dict(r) for r in con.execute("SELECT title, description, language, published, source_id FROM articles WHERE published >= ? ORDER BY published DESC LIMIT 2500", (cutoff,)).fetchall()]
+    arts = [dict(r) for r in con.execute("SELECT title, description, language, published, source_id FROM articles WHERE published >= ? ORDER BY published DESC LIMIT 1200", (cutoff,)).fetchall()]
 
     matrix: Dict[str, Dict[str, Any]] = {}
     for state_name, meta in INDIA_REGIONS.items():
@@ -567,12 +623,15 @@ def compute_india_coverage_matrix(con) -> Dict[str, Any]:
             "coverage_gap": has_gap,
         })
     rows.sort(key=lambda r: (-r["recent_articles_7d"], -r["source_count"], r["region"]))
-    return {
+    res = {
         "total_states_uts": len(INDIA_REGIONS),
         "covered_regions": sum(1 for r in rows if not r["coverage_gap"]),
         "coverage_gaps": gaps,
         "regions": rows,
     }
+    _COVERAGE_CACHE["ts"] = now_ts
+    _COVERAGE_CACHE["data"] = res
+    return res
 
 
 # ---------------------------------------------------------------------------

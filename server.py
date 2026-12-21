@@ -4144,16 +4144,15 @@ def event_detail(eid):
     wg_con = None
     world_graph = {"event_id": eid, "relationships": []}
     try:
-        wg_con = db()
-        with DB_LOCK:
-            trust_graph.sync_event_to_world_graph(wg_con, d, evidence_src, extract_entities)
-            wg_con.commit()
+        wg_con = db_read()
         world_graph = trust_graph.get_event_graph(wg_con, eid)
     except Exception:
         pass
     finally:
         if wg_con:
             wg_con.close()
+    if not world_graph.get("relationships"):
+        world_graph = trust_graph.build_in_memory_event_graph(d, extract_entities)
     return {"event":event_payload,"sources":src,"timeline":journey_milestones,"journey":journey_milestones,"ai":None,
             "local_ai":local_ai,"evidence":evidence,"context":context,
             "provenance":provenance,"media_authenticity":media_auth,"perspective_comparison":perspective,
