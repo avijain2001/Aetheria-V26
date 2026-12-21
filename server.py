@@ -302,6 +302,7 @@ def init_db():
         CREATE INDEX IF NOT EXISTS idx_user_follows_session ON user_follows(session);
         """)
         push_service.init_push_tables(con)
+        push_service._load_or_create_vapid_keys(con)
         ensure_column(con,"sources","max_items","INTEGER")
         ensure_column(con,"sources","language","TEXT")
         ensure_column(con,"sources","country","TEXT")
@@ -5317,12 +5318,15 @@ class Handler(BaseHTTPRequestHandler):
         if path=="/api/version":
             self.send_json(200,{"ok":True,"version":VERSION,"build":"world-experience","started_at":STARTED_AT},send_body=send_body); return
         if path=="/api/push/vapid-public-key":
-            with DB_LOCK:
-                con=db()
-                try:
-                    _, pub_k, _ = push_service._load_or_create_vapid_keys(con)
-                finally:
-                    con.close()
+            if push_service._CACHED_KEYS is not None:
+                _, pub_k, _ = push_service._CACHED_KEYS
+            else:
+                with DB_LOCK:
+                    con=db()
+                    try:
+                        _, pub_k, _ = push_service._load_or_create_vapid_keys(con)
+                    finally:
+                        con.close()
             self.send_json(200,{"ok":True,"publicKey":pub_k,"configured":True},send_body=send_body); return
         if path=="/api/push/devices":
             qs=urllib.parse.parse_qs(p.query)
