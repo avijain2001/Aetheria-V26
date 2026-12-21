@@ -30,6 +30,7 @@ import push_service
 import llm_service
 import trust_graph
 import research_governance
+import intelligence_core
 
 # AETHERIA CORE V22.2 — WORLD UNDERSTOOD / INDIA-FIRST INTELLIGENCE
 # Principles:
@@ -4143,6 +4144,8 @@ def event_detail(eid):
     media_auth = trust_graph.assess_event_media(evidence_src, d)
     perspective = trust_graph.build_perspective_comparison(d, evidence_src, updates, provenance)
     india_region = trust_graph.classify_india_region(f"{d.get('title') or ''} {d.get('primary_description') or ''}")
+    lifecycle_outcome = intelligence_core.classify_lifecycle_outcome(d, updates)
+    structured_impact = intelligence_core.build_structured_impact(d, evidence_src, lifecycle_outcome)
     wg_con = None
     world_graph = {"event_id": eid, "relationships": []}
     try:
@@ -4159,6 +4162,7 @@ def event_detail(eid):
             "local_ai":local_ai,"evidence":evidence,"context":context,
             "provenance":provenance,"media_authenticity":media_auth,"perspective_comparison":perspective,
             "world_graph":world_graph,"india_region":india_region,
+            "lifecycle_outcome":lifecycle_outcome,"structured_impact":structured_impact,
             "primary_description":d.get("primary_description") or "",
             "impact_channels":impact_channels(sd),"related":related,"future_watch":future_watch(8),
             "ai_capabilities":intelligence_status()}
@@ -5813,6 +5817,49 @@ class Handler(BaseHTTPRequestHandler):
             finally:
                 con.close()
             self.send_json(200,{"ok":True,"scorecard":sc},send_body=send_body); return
+        if path=="/api/briefing":
+            qs=urllib.parse.parse_qs(p.query)
+            sess=(qs.get("session") or ["default"])[0]
+            mode=(qs.get("mode") or ["morning"])[0]
+            read_raw=(qs.get("read_ids") or [""])[0]
+            read_ids=[x.strip() for x in read_raw.split(",") if x.strip()]
+            con=db_read()
+            try:
+                res=intelligence_core.build_personal_briefing(con, sess, mode, read_ids)
+            finally:
+                con.close()
+            self.send_json(200,res,send_body=send_body); return
+        if path=="/api/policies/india":
+            con=db_read()
+            try:
+                res=intelligence_core.build_india_policy_tracker(con)
+            finally:
+                con.close()
+            self.send_json(200,{"ok":True,**res},send_body=send_body); return
+        if path.startswith("/api/memory/"):
+            eid=path.rsplit("/",1)[-1]
+            con=db_read()
+            try:
+                res=intelligence_core.query_world_memory(con, eid)
+            finally:
+                con.close()
+            self.send_json(200 if res.get("ok") else 404,res,send_body=send_body); return
+        if path=="/api/quality/missed-news":
+            with SNAPSHOT_LOCK:
+                snap_ids=[e.get("id") for e in (SNAPSHOT.get("events") or []) if e.get("id")]
+            con=db_read()
+            try:
+                res=intelligence_core.evaluate_coverage_quality(con, snap_ids)
+            finally:
+                con.close()
+            self.send_json(200,{"ok":True,**res},send_body=send_body); return
+        if path=="/api/models/registry":
+            con=db_read()
+            try:
+                res=intelligence_core.get_model_registry_and_resources(con)
+            finally:
+                con.close()
+            self.send_json(200,{"ok":True,**res},send_body=send_body); return
         if path=="/robots.txt":
             body=b"User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: https://aetheria-v26.onrender.com/sitemap.xml\n"
             self.send_response(200); self.send_header("Content-Type","text/plain; charset=utf-8"); self.send_header("Content-Length",str(len(body))); self.end_headers()
