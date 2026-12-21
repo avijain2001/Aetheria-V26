@@ -416,3 +416,14 @@ def test_truthful_push_status_and_diagnostics():
     server_py = (ROOT / "server.py").read_text(encoding="utf-8")
     assert "LAST_OUTBOX_DISPATCH" in server_py
     assert "aetheria-push-outbox" in server_py
+
+
+def test_ios_install_guide_and_state_machine_order():
+    app_js = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+    fn_start = app_js.index("function getPushStatusInfo()")
+    fn_end = app_js.index("async function collectPWADiagnostics()")
+    fn_body = app_js[fn_start:fn_end]
+    assert fn_body.index("isIOS() && !isStandaloneMode()") < fn_body.index("!('Notification' in window)")
+    assert "function showIOSInstallGuide()" in app_js
+    assert "How to Install" in app_js
+    assert "fv.classList.add('no-image')" in app_js

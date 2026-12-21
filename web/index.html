@@ -4296,6 +4296,9 @@ body[data-mode="light"] .bottom-nav, body[data-mode="light"] .bottom-nav-inner {
     top: max(56px, calc(env(safe-area-inset-top, 0px) + 52px)) !important;
     bottom: calc(var(--bottom-nav-height, 56px) + env(safe-area-inset-bottom, 20px) + 16px) !important;
     left: 12px !important;
+    padding-bottom: 24px !important;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
     right: 12px !important;
     width: auto !important;
     max-width: 480px !important;
@@ -6384,6 +6387,6 @@ body[data-font="serif"] .latest-main, body[data-font="serif"] .notif-card {
   <div class="audio-player-progress"><div id="audioBarFill"></div></div>
 </div>
 
-<script src="/app.js?v=32.0" defer></script>
+<script src="/app.js?v=33.0" defer></script>
 </body>
 </html>

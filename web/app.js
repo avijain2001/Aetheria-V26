@@ -1258,7 +1258,8 @@
     const items = groups.flatMap(g => (g.items || []).map(x => ({ ...x, group: g.label })))
       .filter(x => x.available !== false && x.price != null);
     if (!items.length) {
-      if (!host.children.length) renderMarketSkeleton();
+      const updatedLabel = market?.updated_at ? ` · Updated ${new Date(market.updated_at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : '';
+      host.innerHTML = `<div class="market-item" style="min-width:240px;"><div class="market-row-top"><span class="market-name">MARKET PULSE</span><span class="market-status-tag closed">${market?.stale ? 'DELAYED' : 'SYNCING'}</span></div><div class="market-row-bottom"><span class="market-value" style="font-size:11.5px;font-weight:500;">Live market feed initializing${esc(updatedLabel)}</span></div></div>`;
       return;
     }
     try { localStorage.setItem('aetheria-cached-markets', JSON.stringify(market)); } catch (_) { }
@@ -1336,10 +1337,8 @@
     const s = items[i];
     const source = s.domain || (s.source_domains || [])[0] || '';
     const url = sourceUrl(s);
-    const image = s.image_url ? `<img class="feature-image" src="${esc(s.image_url)}" alt="${esc(s.title || '')}" loading="eager" referrerpolicy="no-referrer" onerror="this.remove()">` : '';
-    const visualMarkup = image
-      ? `<div class="feature-visual has-image">${image}<div class="visual-circle circle-outer" aria-hidden="true"></div><div class="visual-circle circle-inner" aria-hidden="true"></div>`
-      : `<div class="feature-visual no-image"><div class="feature-fallback-art"><div class="fallback-emblem">✦</div><span class="fallback-kicker">${esc((s.topic || 'AETHERIA').toUpperCase())}</span></div><div class="visual-circle circle-outer" aria-hidden="true"></div><div class="visual-circle circle-inner" aria-hidden="true"></div>`;
+    const image = s.image_url ? `<img class="feature-image" src="${esc(s.image_url)}" alt="${esc(s.title || '')}" loading="eager" referrerpolicy="no-referrer" onerror="const fv=this.closest('.feature-visual');if(fv){fv.classList.remove('has-image');fv.classList.add('no-image');}this.remove();">` : '';
+    const visualMarkup = `<div class="feature-visual ${image ? 'has-image' : 'no-image'}">${image}<div class="feature-fallback-art"><div class="fallback-emblem">✦</div><span class="fallback-kicker">${esc((s.topic || 'AETHERIA').toUpperCase())}</span></div><div class="visual-circle circle-outer" aria-hidden="true"></div><div class="visual-circle circle-inner" aria-hidden="true"></div>`;
 
     const controlsMarkup = `
       <div class="visual-tag-top">${esc((s.topic || 'GLOBAL').toUpperCase())} · DEVELOPING</div>
@@ -3129,7 +3128,7 @@
         const sub = await state.swReg.pushManager.getSubscription();
         if (sub) endpoint = sub.endpoint;
       }
-      await fetch('/api/push/topics', {
+      const res = await fetch('/api/push/topics', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
         body: JSON.stringify({
@@ -3140,7 +3139,12 @@
           topicPrefs: { ...prefs.topicPrefs, __quiet_hours: prefs.quietHours }
         })
       });
-    } catch (_) {}
+      if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+      const data = await res.json().catch(() => ({}));
+      return { ok: data.ok !== false, error: data.error || '' };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Network error' };
+    }
   }
 
   async function enablePriorityPushFromGesture() {
@@ -3235,28 +3239,49 @@
   }
 
   async function toggleTopicTracking(topic) {
-    const wasEmpty = state.trackedTopics.length === 0;
-    const exists = state.trackedTopics.includes(topic);
+    state.topicToggleBusy = state.topicToggleBusy || {};
+    if (state.topicToggleBusy[topic]) return;
+    state.topicToggleBusy[topic] = true;
+    const prevTopics = [...state.trackedTopics];
+    const wasEmpty = prevTopics.length === 0;
+    const exists = prevTopics.includes(topic);
     const next = exists
-      ? state.trackedTopics.filter(t => t !== topic)
-      : [...state.trackedTopics, topic];
+      ? prevTopics.filter(t => t !== topic)
+      : [...prevTopics, topic];
     saveTrackedTopics(next);
 
-    // Instant in-place DOM update (<1ms) without rebuilding the entire card
     const isNowActive = !exists;
-    document.querySelectorAll(`[data-track-topic="${CSS.escape(topic)}"]`).forEach(btn => {
-      btn.classList.toggle('active', isNowActive);
-      btn.setAttribute('aria-pressed', isNowActive ? 'true' : 'false');
-      const icon = btn.querySelector('i');
-      if (icon) icon.textContent = isNowActive ? '✓' : '+';
-    });
+    const applyBtnState = (active) => {
+      document.querySelectorAll(`[data-track-topic="${CSS.escape(topic)}"]`).forEach(btn => {
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+        const icon = btn.querySelector('i');
+        if (icon) icon.textContent = active ? '✓' : '+';
+      });
+      document.querySelectorAll(`[data-notif-track-topic="${CSS.escape(topic)}"]`).forEach(btn => {
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+        btn.textContent = active ? '✓ Tracking' : '+ Track';
+      });
+    };
+    applyBtnState(isNowActive);
 
-    if (state.topicSyncTimer) clearTimeout(state.topicSyncTimer);
-    if (!exists && wasEmpty && (!('Notification' in window) || Notification.permission !== 'granted')) {
-      announceAction(`Tracking ${topic} for priority alerts.`);
-      await enablePriorityPushFromGesture();
-    } else {
-      state.topicSyncTimer = setTimeout(() => { syncTopicsWithServer(); }, 250);
+    try {
+      if (state.topicSyncTimer) clearTimeout(state.topicSyncTimer);
+      const syncRes = await syncTopicsWithServer();
+      if (!syncRes.ok) {
+        saveTrackedTopics(prevTopics);
+        applyBtnState(exists);
+        announceAction(`Failed to save ${topic} preference (${syncRes.error || 'server error'}).`, 'error');
+        return;
+      }
+      if (!exists && wasEmpty && (!('Notification' in window) || Notification.permission !== 'granted')) {
+        announceAction(`Tracking ${topic}. Enable Push when ready for lock-screen alerts.`);
+      } else {
+        announceAction(`${isNowActive ? 'Tracking' : 'Untracked'} ${topic}.`);
+      }
+    } finally {
+      state.topicToggleBusy[topic] = false;
     }
   }
 
@@ -3264,11 +3289,11 @@
     if (!window.isSecureContext) {
       return { state: 'https_required', ready: false, label: 'HTTPS required (use Tailscale HTTPS or production URL)' };
     }
-    if (!('Notification' in window) || !('PushManager' in window) || !('serviceWorker' in navigator)) {
-      return { state: 'browser_unsupported', ready: false, label: 'Browser unsupported for Web Push' };
-    }
     if (isIOS() && !isStandaloneMode()) {
-      return { state: 'install_required', ready: false, label: 'Installation required: Safari → Share → Add to Home Screen' };
+      return { state: 'install_required', ready: false, label: 'iOS Safari tab detected — Add to Home Screen to unlock Web Push' };
+    }
+    if (!('Notification' in window) || !('PushManager' in window) || !('serviceWorker' in navigator)) {
+      return { state: 'browser_unsupported', ready: false, label: 'Web Push API unavailable in this browser context' };
     }
     const perm = Notification.permission;
     if (perm === 'denied') {
@@ -3293,21 +3318,27 @@
   }
 
   async function collectPWADiagnostics() {
+    const standaloneDetected = Boolean(window.navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches));
     const info = {
+      checkedAt: new Date().toISOString(),
       origin: location.origin,
       secureContext: Boolean(window.isSecureContext),
       platform: isIOS() ? 'iOS' : isAndroid() ? 'Android' : 'Desktop',
-      standalone: isStandaloneMode(),
+      browserHint: /CriOS/i.test(navigator.userAgent) ? 'Chrome on iOS' : /FxiOS/i.test(navigator.userAgent) ? 'Firefox on iOS' : /Safari/i.test(navigator.userAgent) && !/Chrome|Edg/i.test(navigator.userAgent) ? 'Safari' : 'Chromium/Other',
+      standalone: standaloneDetected,
       swSupported: 'serviceWorker' in navigator,
       swRegistered: false,
       swScope: '',
       swState: 'none',
       manifestValid: false,
-      permission: ('Notification' in window) ? Notification.permission : 'unsupported',
+      permission: ('Notification' in window) ? Notification.permission : (isIOS() && !standaloneDetected ? 'requires_home_screen_install' : 'unavailable'),
       pushManager: 'PushManager' in window,
+      vapidConfigured: false,
       localSub: false,
       vapidMatch: false,
       backendDevices: 0,
+      lastTestDispatch: state.lastPushTestResult || 'Not tested in this session',
+      physicalBackgroundVerified: 'Unverified (test on installed Home Screen app while backgrounded)',
       statusState: getPushStatusInfo().label
     };
     try {
@@ -3318,6 +3349,8 @@
       }
     } catch (_) {}
     try {
+      const kr = await getJSON('/api/push/vapid-public-key').catch(() => null);
+      info.vapidConfigured = Boolean(kr?.publicKey);
       if ('serviceWorker' in navigator) {
         const reg = state.swReg || await navigator.serviceWorker.getRegistration('/');
         if (reg) {
@@ -3329,9 +3362,8 @@
             const sub = await reg.pushManager.getSubscription();
             info.localSub = Boolean(sub);
             state.hasLocalPushSub = Boolean(sub);
-            if (sub) {
-              const kr = await getJSON('/api/push/vapid-public-key').catch(() => null);
-              if (kr?.publicKey) info.vapidMatch = subscriptionMatchesVapidKey(sub, kr.publicKey);
+            if (sub && kr?.publicKey) {
+              info.vapidMatch = subscriptionMatchesVapidKey(sub, kr.publicKey);
             }
           }
         }
@@ -3423,6 +3455,49 @@
     pill.hidden = true;
   }
 
+  function showIOSInstallGuide() {
+    let modal = $('iosInstallGuideModal');
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.id = 'iosInstallGuideModal';
+      modal.className = 'panel-modal open';
+      modal.setAttribute('role', 'dialog');
+      modal.setAttribute('aria-label', 'Install Aetheria on iPhone or iPad');
+      modal.style.cssText = 'position:fixed;inset:auto 12px calc(var(--bottom-nav-height,56px) + env(safe-area-inset-bottom,0px) + 12px) 12px;z-index:1300;max-width:460px;margin:0 auto;padding:16px;border-radius:16px;background:var(--panel-solid);border:1px solid var(--line-strong);box-shadow:0 18px 44px rgba(0,0,0,0.45);';
+      document.body.appendChild(modal);
+    }
+    modal.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <strong style="font-size:15px;">Install Aetheria on iPhone / iPad</strong>
+        <button type="button" id="closeIosGuideBtn" class="panel-close" aria-label="Close installation guide">×</button>
+      </div>
+      <p style="font-size:12.5px;line-height:1.45;margin:0 0 8px;color:var(--ink-muted);">Websites cannot trigger Apple’s Home Screen installer from JavaScript. Follow these exact Safari steps:</p>
+      <ol style="font-size:12.5px;line-height:1.5;margin:0 0 10px;padding-left:18px;">
+        <li>Open <strong>${esc(location.origin)}</strong> in <strong>Safari</strong>.</li>
+        <li>Tap <strong>Share</strong> (square with upward arrow) or the <strong>Page Menu</strong>.</li>
+        <li>Select <strong>Add to Home Screen</strong> (if hidden, tap <strong>Edit Actions…</strong>).</li>
+        <li>Ensure <strong>Open as Web App</strong> is enabled, then tap <strong>Add</strong>.</li>
+        <li>Launch Aetheria from the new Home Screen icon, then tap <strong>Enable Push</strong>.</li>
+      </ol>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button type="button" id="copyIosLinkBtn" class="priority-alert-btn" style="flex:1;">Copy Production Link</button>
+        <button type="button" id="dismissIosGuideBtn" class="market-mini-btn">Close</button>
+      </div>
+    `;
+    modal.hidden = false;
+    modal.classList.add('open');
+    $('closeIosGuideBtn')?.addEventListener('click', () => { modal.hidden = true; modal.classList.remove('open'); });
+    $('dismissIosGuideBtn')?.addEventListener('click', () => { modal.hidden = true; modal.classList.remove('open'); });
+    $('copyIosLinkBtn')?.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(location.href);
+        const b = $('copyIosLinkBtn'); if (b) b.textContent = 'Link Copied ✓';
+      } catch {
+        announceAction(location.href);
+      }
+    });
+  }
+
   function showIOSInstallBanner(force = false) {
     const banner = $('pwaInstallBanner');
     if (!banner) return;
@@ -3433,20 +3508,16 @@
     const installBtn = $('pwaInstallAction');
     if (!window.isSecureContext) {
       if (msg) {
-        msg.innerHTML = 'Aetheria is running on a local HTTP address. Home Screen installation and Web Push require a secure <strong>HTTPS</strong> address. Use the configured Tailscale HTTPS link or production website.';
+        msg.innerHTML = 'Aetheria is running on a local HTTP address. Home Screen installation and Web Push require a secure <strong>HTTPS</strong> address.';
       }
       if (installBtn) installBtn.hidden = true;
     } else {
       if (msg) {
-        msg.innerHTML = 'In <strong>Safari’s bottom bar</strong>, tap <strong>Share</strong> → <strong>Add to Home Screen</strong> for lock-screen alerts.';
+        msg.innerHTML = 'Install on iPhone: open in <strong>Safari</strong> → <strong>Share</strong> → <strong>Add to Home Screen</strong>.';
       }
       if (installBtn) {
-        if (typeof navigator.share === 'function') {
-          installBtn.textContent = 'Share';
-          installBtn.hidden = false;
-        } else {
-          installBtn.hidden = true;
-        }
+        installBtn.textContent = 'How to Install';
+        installBtn.hidden = false;
       }
     }
     banner.hidden = false;
@@ -3484,6 +3555,12 @@
   function initPWA() {
     loadTrackedTopics();
     refreshTopicAlertUI();
+    getJSON(`/api/push/topics?session=${encodeURIComponent(followSession())}`).then(res => {
+      if (res?.ok && Array.isArray(res.subscribedTopics) && res.subscribedTopics.length) {
+        saveTrackedTopics(res.subscribedTopics);
+        refreshTopicAlertUI();
+      }
+    }).catch(() => {});
 
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js', { scope: '/' }).then(async (reg) => {
@@ -3570,11 +3647,7 @@
         return;
       }
       if (isIOS()) {
-        if (window.isSecureContext && typeof navigator.share === 'function') {
-          try { await navigator.share({ title: document.title || 'Aetheria', url: location.href }); } catch (_) {}
-        } else {
-          showIOSInstallBanner(true);
-        }
+        showIOSInstallGuide();
         return;
       }
       showAndroidInstallBanner();
@@ -3752,20 +3825,9 @@
 
     const perm = ('Notification' in window) ? Notification.permission : 'unsupported';
     const pushSupported = ('serviceWorker' in navigator) && ('PushManager' in window);
-    const pushStatus = !window.isSecureContext
-      ? 'Installation & Web Push require HTTPS on mobile (open via https://).'
-      : isIOS() && !isStandaloneMode()
-      ? 'Installation required: tap Share → Add to Home Screen on iOS to unlock Web Push.'
-      : !pushSupported || perm === 'unsupported'
-        ? 'Web Push is not supported in this browser.'
-        : perm === 'denied'
-          ? 'Permission denied — allow notifications in browser site settings.'
-          : perm === 'granted' && state.pushSubscribed
-            ? 'Device registered — Web Push active.'
-            : perm === 'granted'
-              ? 'Permission granted — tap Enable Push to register this device.'
-              : 'Permission not requested — tap Enable Push for lock-screen alerts.';
-    const pushBtn = !window.isSecureContext || !pushSupported || perm === 'unsupported'
+    const pushInfo = getPushStatusInfo();
+    const pushStatus = pushInfo.label;
+    const pushBtn = !window.isSecureContext || (isIOS() && !isStandaloneMode()) || !pushSupported || perm === 'unsupported'
       ? ''
       : perm === 'granted' && state.pushSubscribed
       ? '<div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="market-mini-btn" id="settingsTestPush">Send Test Notification</button><button type="button" class="market-mini-btn" id="settingsDisablePush">Disable</button></div>'
@@ -3816,33 +3878,64 @@
       <div class="notif-topic-pref-list">${topicRows}</div>
       ${!isStandaloneMode() ? '<button type="button" id="settingsInstallBtn" class="priority-alert-btn" style="width:100%;margin-top:4px;">Install Aetheria</button>' : ''}
       <div style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px;">
-        <button type="button" id="runPushDiagBtn" class="market-mini-btn" style="width:100%;">Run Device Push &amp; Install Diagnostics</button>
-        <pre id="pushDiagOutput" hidden style="margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--bg);border:1px solid var(--line);font-size:10.5px;white-space:pre-wrap;color:var(--ink-muted);"></pre>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button type="button" id="runPushDiagBtn" class="market-mini-btn" style="flex:1;">Run Device Push &amp; Install Diagnostics</button>
+          <button type="button" id="copyPushDiagBtn" class="market-mini-btn" hidden>Copy Report</button>
+        </div>
+        <div id="pushDiagOutput" hidden style="margin-top:8px;padding:10px 12px;border-radius:10px;background:var(--bg);border:1px solid var(--line);font-size:11.5px;line-height:1.45;color:var(--ink);"></div>
       </div>
     </div>`;
-    host.querySelector('#runPushDiagBtn')?.addEventListener('click', async () => {
+    const renderDiagPanel = async () => {
       const out = host.querySelector('#pushDiagOutput');
+      const copyBtn = host.querySelector('#copyPushDiagBtn');
       if (!out) return;
       out.hidden = false;
-      out.textContent = 'Running diagnostics…';
+      out.innerHTML = 'Running device diagnostics…';
       const d = await collectPWADiagnostics();
-      out.textContent = [
+      const lines = [
         `Status: ${d.statusState}`,
-        `Origin: ${d.origin} (Secure: ${d.secureContext})`,
-        `Platform: ${d.platform} | Standalone PWA: ${d.standalone}`,
+        `Browser & OS: ${d.browserHint} on ${d.platform}`,
+        `Origin & HTTPS: ${d.origin} (Secure: ${d.secureContext})`,
+        `Standalone Installation: ${d.standalone}`,
         `Manifest Valid: ${d.manifestValid}`,
         `Service Worker: ${d.swRegistered ? `${d.swState} (${d.swScope})` : 'not registered'}`,
-        `Permission: ${d.permission} | PushManager: ${d.pushManager}`,
-        `Local Subscription: ${d.localSub} | VAPID Match: ${d.vapidMatch}`,
-        `Backend Registered Devices (this session): ${d.backendDevices}`,
-        isIOS() && !d.standalone ? 'iPhone Setup: Safari → https://aetheria-v26.onrender.com/ → Share → Add to Home Screen → Launch icon → Enable Push' : ''
-      ].filter(Boolean).join('\n');
-    });
+        `Notification API: ${d.permission}`,
+        `PushManager: ${d.pushManager}`,
+        `VAPID Public Key: ${d.vapidConfigured ? 'configured' : 'missing'} (Match: ${d.vapidMatch})`,
+        `Device Subscription: ${d.localSub}`,
+        `Backend Registration: ${d.backendDevices} device(s)`,
+        `Last Test Dispatch: ${d.lastTestDispatch}`,
+        `Background Verification: ${d.physicalBackgroundVerified}`,
+        `Last Checked: ${d.checkedAt}`
+      ];
+      out.innerHTML = `
+        <div style="display:grid;gap:4px;">
+          <div><strong>${esc(d.statusState)}</strong></div>
+          <div>Platform: ${esc(d.browserHint)} (${esc(d.platform)}) · Standalone: <strong>${esc(String(d.standalone))}</strong></div>
+          <div>HTTPS: ${esc(String(d.secureContext))} · Manifest: ${esc(String(d.manifestValid))} · SW: ${esc(d.swRegistered ? d.swState : 'none')}</div>
+          <div>Notification: ${esc(d.permission)} · PushManager: ${esc(String(d.pushManager))} · Sub: ${esc(String(d.localSub))}</div>
+          <div>VAPID: ${esc(d.vapidConfigured ? 'OK' : 'Missing')} (Match: ${esc(String(d.vapidMatch))}) · Backend devices: ${esc(String(d.backendDevices))}</div>
+          <div style="font-size:10.5px;opacity:0.8;">Last test: ${esc(d.lastTestDispatch)} · Checked: ${esc(d.checkedAt)}</div>
+          ${isIOS() && !d.standalone ? '<div style="margin-top:4px;padding:6px 8px;border-radius:8px;background:var(--accent-soft);color:var(--ink);"><strong>iPhone Setup:</strong> Safari → Share → Add to Home Screen → Open as Web App → Add → Launch from Home Screen → Enable Push.</div>' : ''}
+          <details style="margin-top:4px;"><summary style="cursor:pointer;">Technical details</summary><pre style="margin:6px 0 0;white-space:pre-wrap;font-size:10.5px;">${esc(lines.join('\n'))}</pre></details>
+        </div>
+      `;
+      if (copyBtn) {
+        copyBtn.hidden = false;
+        copyBtn.onclick = async () => {
+          try {
+            await navigator.clipboard.writeText(lines.join('\n'));
+            copyBtn.textContent = 'Copied ✓';
+          } catch {}
+        };
+      }
+    };
+    host.querySelector('#runPushDiagBtn')?.addEventListener('click', renderDiagPanel);
     host.querySelector('#settingsInstallBtn')?.addEventListener('click', () => {
       if (state.deferredInstallPrompt) {
         state.deferredInstallPrompt.prompt();
       } else if (isIOS()) {
-        showIOSInstallBanner(true);
+        showIOSInstallGuide();
       } else {
         showAndroidInstallBanner();
       }
