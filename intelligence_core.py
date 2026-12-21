@@ -218,18 +218,26 @@ def query_world_memory(con, event_id: str) -> Dict[str, Any]:
 def evaluate_coverage_quality(con, snapshot_event_ids: Optional[List[str]] = None) -> Dict[str, Any]:
     """Evaluate official-source articles against clustered events and snapshot visibility."""
     cutoff = time.time() - 48 * 3600
-    official_arts = [
-        dict(r)
-        for r in con.execute(
-            """SELECT a.id, a.title, a.published, a.fetched, s.name AS source_name, ea.event_id
-               FROM articles a
-               JOIN sources s ON s.id = a.source_id
-               LEFT JOIN event_articles ea ON ea.article_id = a.id
-               WHERE a.tier = 'official' AND COALESCE(a.published, a.fetched) >= ?
-               ORDER BY COALESCE(a.published, a.fetched) DESC LIMIT 80""",
-            (cutoff,),
-        ).fetchall()
-    ]
+    off_sources = {
+        r["id"]: r["name"]
+        for r in con.execute("SELECT id, name FROM sources WHERE tier = 'official' AND enabled = 1").fetchall()
+    }
+    official_arts = []
+    if off_sources:
+        marks = ",".join("?" for _ in off_sources)
+        official_arts = [
+            dict(r)
+            for r in con.execute(
+                f"""SELECT a.id, a.title, a.published, a.fetched, a.source_id, ea.event_id
+                    FROM articles a
+                    LEFT JOIN event_articles ea ON ea.article_id = a.id
+                    WHERE a.source_id IN ({marks}) AND COALESCE(a.published, a.fetched) >= ?
+                    ORDER BY COALESCE(a.published, a.fetched) DESC LIMIT 80""",
+                (*off_sources.keys(), cutoff),
+            ).fetchall()
+        ]
+        for a in official_arts:
+            a["source_name"] = off_sources.get(a.get("source_id"), "")
     snap_set = set(snapshot_event_ids or [])
     unlinked = [a for a in official_arts if not a.get("event_id")]
     not_in_snap = [a for a in official_arts if a.get("event_id") and snap_set and a["event_id"] not in snap_set]
