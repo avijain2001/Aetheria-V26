@@ -323,6 +323,8 @@ def init_db():
         ensure_column(con,"events","latest_article_pub","REAL DEFAULT 0")
         try:
             con.execute("CREATE INDEX IF NOT EXISTS idx_articles_published ON articles(published)")
+            con.execute("CREATE INDEX IF NOT EXISTS idx_articles_fetched ON articles(fetched)")
+            con.execute("CREATE INDEX IF NOT EXISTS idx_event_articles_article ON event_articles(article_id)")
         except Exception:
             try: con.rollback()
             except Exception: pass
@@ -3574,10 +3576,16 @@ def diagnostics_payload():
     avg_dur = round(sum(durs) / len(durs), 1) if durs else 0.0
     p95_dur = round(durs[min(len(durs) - 1, int(len(durs) * 0.95))], 1) if durs else 0.0
     overdue_cnt = sum(1 for r in s if r.get("enabled", 1) and (t - max(float(r.get("last_success") or 0), float(r.get("last_failure") or 0))) > max(60, int(r.get("interval_sec") or 60)))
+    src_15m = sum(1 for r in s if (r.get("last_success") or 0) > t - 900)
+    src_30m = sum(1 for r in s if (r.get("last_success") or 0) > t - 1800)
+    src_60m = sum(1 for r in s if (r.get("last_success") or 0) > t - 3600)
     return {
         "ok":True,
         "debug_diagnostics": debug_diag,
         "freshness":{
+            "sources_fetched_15m":int(src_15m),
+            "sources_fetched_30m":int(src_30m),
+            "sources_fetched_60m":int(src_60m),
             "articles_15m":int(art_15m),
             "articles_30m":int(art_30m),
             "articles_1h":int(art_1h),
@@ -5198,23 +5206,65 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(200, {"ok": True, "removed": removed}); return
             except Exception as exc:
                 self.send_json(500, {"ok": False, "error": str(exc)}); return
+        if path=="/api/push/devices/remove":
+            try:
+                n=int(self.headers.get("Content-Length","0"))
+                data=json.loads(self.rfile.read(n) or b"{}")
+                session=str(data.get("session") or "").strip()
+                device_id=str(data.get("deviceId") or "").strip()
+                with DB_LOCK:
+                    con=db()
+                    try:
+                        removed=push_service.delete_device_by_id(con, session, device_id)
+                    finally:
+                        con.close()
+                self.send_json(200, {"ok": True, "removed": removed}); return
+            except Exception as exc:
+                self.send_json(500, {"ok": False, "error": str(exc)}); return
         if path=="/api/push/test":
             try:
                 n=int(self.headers.get("Content-Length","0"))
                 data=json.loads(self.rfile.read(n) or b"{}")
                 sub=data.get("subscription") or {}
-                if not sub.get("endpoint"):
+                ep=str(sub.get("endpoint") or "").strip()
+                if not ep and data.get("deviceId"):
+                    dev_id=str(data.get("deviceId") or "").strip()
+                    sess=str(data.get("session") or "").strip()
+                    with DB_LOCK:
+                        con=db()
+                        try:
+                            row=con.execute(
+                                "SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE device_id=? AND (?='' OR session=?)",
+                                (dev_id, sess, sess),
+                            ).fetchone()
+                        finally:
+                            con.close()
+                    if row:
+                        ep=str(row["endpoint"] or "").strip()
+                        sub={"endpoint": ep, "keys": {"p256dh": row["p256dh"], "auth": row["auth"]}}
+                if not ep:
                     self.send_json(400, {"ok": False, "error": "subscription required"}); return
+                now_ts = now()
+                last_test = float(getattr(server_push_test_rate := globals().setdefault("_PUSH_TEST_RATE", {}), "get", lambda *a: 0)(ep) or 0)
+                if (now_ts - last_test) < 5.0:
+                    self.send_json(429, {"ok": False, "error": "Please wait 5 seconds between test notifications."}); return
+                server_push_test_rate[ep] = now_ts
                 payload={
-                    "title": "Aetheria · Priority Alerts Active",
-                    "body": "You will receive instant alerts when breaking news matches your tracked topics.",
+                    "title": "Aetheria · Test Notification",
+                    "body": "Test push accepted by provider. Tapping opens Aetheria.",
                     "icon": "/icon-192.png",
                     "badge": "/icon-192.png",
-                    "tag": "aetheria-test-alert",
-                    "data": {"url": "/#Follow-up", "topic": "Alerts"}
+                    "tag": f"aetheria-test-{int(now_ts)}",
+                    "data": {"url": "/#Follow-up", "topic": "Test", "isTest": True}
                 }
                 ok, status, detail=push_service.send_web_push(sub, payload)
-                self.send_json(200 if ok else 502, {"ok": ok, "status": status, "detail": detail}); return
+                with DB_LOCK:
+                    con=db()
+                    try:
+                        push_service.record_dispatch_result(con, ep, ok, status, detail)
+                    finally:
+                        con.close()
+                self.send_json(200 if ok else 502, {"ok": ok, "acceptedByProvider": ok, "status": status, "detail": detail, "expired": status in (404, 410)}); return
             except Exception as exc:
                 self.send_json(500, {"ok": False, "error": str(exc)}); return
         self.send_json(404,{"ok":False,"error":"not found"})
@@ -5267,7 +5317,23 @@ class Handler(BaseHTTPRequestHandler):
         if path=="/api/version":
             self.send_json(200,{"ok":True,"version":VERSION,"build":"world-experience","started_at":STARTED_AT},send_body=send_body); return
         if path=="/api/push/vapid-public-key":
-            self.send_json(200,{"ok":True,"publicKey":push_service.get_vapid_public_key(),"configured":True},send_body=send_body); return
+            with DB_LOCK:
+                con=db()
+                try:
+                    _, pub_k, _ = push_service._load_or_create_vapid_keys(con)
+                finally:
+                    con.close()
+            self.send_json(200,{"ok":True,"publicKey":pub_k,"configured":True},send_body=send_body); return
+        if path=="/api/push/devices":
+            qs=urllib.parse.parse_qs(p.query)
+            session=(qs.get("session") or [""])[0]
+            with DB_LOCK:
+                con=db()
+                try:
+                    devs=push_service.list_session_devices(con, session)
+                finally:
+                    con.close()
+            self.send_json(200,{"ok":True,"devices":devs},send_body=send_body); return
         if path=="/api/push/topics":
             qs=urllib.parse.parse_qs(p.query)
             session=(qs.get("session") or [""])[0]

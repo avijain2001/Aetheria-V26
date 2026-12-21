@@ -2922,6 +2922,20 @@
     } catch (_) {}
   }
 
+  function subscriptionMatchesVapidKey(sub, serverPublicKey) {
+    try {
+      const appKey = sub?.options?.applicationServerKey;
+      if (!appKey || !serverPublicKey) return true;
+      const bytes = new Uint8Array(appKey);
+      let bin = '';
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      const b64 = btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      return b64 === serverPublicKey;
+    } catch (_) {
+      return true;
+    }
+  }
+
   async function syncPushSubscriptionWithServer(sub) {
     if (!sub) return false;
     const prefs = getNotifPrefs();
@@ -2938,8 +2952,36 @@
         })
       }).then(r => r.json());
       state.pushSubscribed = Boolean(res?.ok);
+      state.pushLastSync = res || null;
       return state.pushSubscribed;
     } catch (_) {
+      return false;
+    }
+  }
+
+  async function disablePriorityPush() {
+    try {
+      const reg = state.swReg || await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.getSubscription();
+      const endpoint = sub?.endpoint || '';
+      if (sub) {
+        try { await sub.unsubscribe(); } catch (_) {}
+      }
+      if (endpoint) {
+        await fetch('/api/push/unsubscribe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+          body: JSON.stringify({ endpoint })
+        });
+      }
+      state.pushSubscribed = false;
+      state.pushDevices = null;
+      refreshTopicAlertUI();
+      renderNotifSettings();
+      announceAction('Push notifications disabled for this device.', 'info');
+      return true;
+    } catch (_) {
+      announceAction('Could not disable push notifications.', 'error');
       return false;
     }
   }
@@ -2991,18 +3033,24 @@
     try {
       const reg = state.swReg || await navigator.serviceWorker.ready;
       state.swReg = reg;
+      const keyRes = await getJSON('/api/push/vapid-public-key');
+      if (!keyRes?.publicKey) throw new Error('Missing VAPID public key');
       let sub = await reg.pushManager.getSubscription();
+      if (sub && !subscriptionMatchesVapidKey(sub, keyRes.publicKey)) {
+        try { await sub.unsubscribe(); } catch (_) {}
+        sub = null;
+      }
       if (!sub) {
-        const keyRes = await getJSON('/api/push/vapid-public-key');
-        if (!keyRes?.publicKey) throw new Error('Missing VAPID public key');
         sub = await reg.pushManager.subscribe({
           userVisibleOnly: true,
           applicationServerKey: urlBase64ToUint8Array(keyRes.publicKey)
         });
       }
       const ok = await syncPushSubscriptionWithServer(sub);
+      state.pushDevices = null;
       refreshTopicAlertUI();
-      announceAction(ok ? 'Priority alerts enabled for your tracked topics.' : 'Could not save push subscription.', ok ? 'info' : 'error');
+      renderNotifSettings();
+      announceAction(ok ? 'Device registered for priority alerts.' : 'Could not save push subscription.', ok ? 'info' : 'error');
       return ok;
     } catch (err) {
       announceAction('Push subscription failed. Ensure HTTPS or localhost is active.', 'error');
@@ -3010,22 +3058,38 @@
     }
   }
 
-  async function sendTestPriorityAlert() {
+  async function sendTestPriorityAlert(deviceIdOverride) {
     try {
-      const reg = state.swReg || await navigator.serviceWorker.ready;
-      const sub = await reg.pushManager.getSubscription();
-      if (!sub) {
-        const ok = await enablePriorityPushFromGesture();
-        if (!ok) return;
+      const payload = {};
+      if (deviceIdOverride && typeof deviceIdOverride === 'string') {
+        payload.deviceId = deviceIdOverride;
+        payload.session = followSession();
+      } else {
+        const reg = state.swReg || await navigator.serviceWorker.ready;
+        let sub = await reg.pushManager.getSubscription();
+        if (!sub) {
+          const ok = await enablePriorityPushFromGesture();
+          if (!ok) return;
+          sub = await reg.pushManager.getSubscription();
+        }
+        if (!sub) return;
+        payload.subscription = sub.toJSON();
       }
-      const activeSub = await reg.pushManager.getSubscription();
-      if (!activeSub) return;
       const res = await fetch('/api/push/test', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-        body: JSON.stringify({ subscription: activeSub.toJSON() })
+        body: JSON.stringify(payload)
       }).then(r => r.json());
-      announceAction(res?.ok ? 'Test alert dispatched.' : 'Test alert failed.', res?.ok ? 'info' : 'error');
+      state.pushDevices = null;
+      if (res?.ok && res?.acceptedByProvider) {
+        const statusTxt = res.status ? ` (HTTP ${res.status})` : '';
+        announceAction(`Accepted by push provider${statusTxt}.`, 'info');
+      } else {
+        const errDetail = res?.detail ? `: ${res.detail}` : '';
+        const statusTxt = res?.status ? ` (HTTP ${res.status})` : '';
+        announceAction(`Delivery failed${statusTxt}${errDetail}`, 'error');
+      }
+      if ($('notifSettingsView')?.offsetParent !== null) renderNotifSettings();
     } catch (_) {
       announceAction('Unable to dispatch test alert.', 'error');
     }
@@ -3209,7 +3273,19 @@
       navigator.serviceWorker.register('/sw.js', { scope: '/' }).then(async (reg) => {
         state.swReg = reg;
         if (reg.pushManager) {
-          const sub = await reg.pushManager.getSubscription();
+          let sub = await reg.pushManager.getSubscription();
+          if (sub) {
+            try {
+              const keyRes = await getJSON('/api/push/vapid-public-key');
+              if (keyRes?.publicKey && !subscriptionMatchesVapidKey(sub, keyRes.publicKey)) {
+                await sub.unsubscribe();
+                sub = await reg.pushManager.subscribe({
+                  userVisibleOnly: true,
+                  applicationServerKey: urlBase64ToUint8Array(keyRes.publicKey)
+                });
+              }
+            } catch (_) {}
+          }
           if (sub) {
             state.pushSubscribed = true;
             syncPushSubscriptionWithServer(sub);
@@ -3458,23 +3534,53 @@
     }).join('');
 
     const perm = ('Notification' in window) ? Notification.permission : 'unsupported';
+    const pushSupported = ('serviceWorker' in navigator) && ('PushManager' in window);
     const pushStatus = !window.isSecureContext
-      ? 'Web Push requires HTTPS on mobile (open via https://).'
+      ? 'Installation & Web Push require HTTPS on mobile (open via https://).'
       : isIOS() && !isStandaloneMode()
-      ? 'Add Aetheria to your Home Screen on iOS to unlock lock-screen push.'
-      : perm === 'granted' && state.pushSubscribed
-        ? 'Web Push is active on this device.'
+      ? 'Installation required: tap Share → Add to Home Screen on iOS to unlock Web Push.'
+      : !pushSupported || perm === 'unsupported'
+        ? 'Web Push is not supported in this browser.'
         : perm === 'denied'
-          ? 'Notifications are blocked in your browser settings.'
-          : 'Enable Web Push to receive background lock-screen alerts.';
-    const pushBtn = !window.isSecureContext
+          ? 'Permission denied — allow notifications in browser site settings.'
+          : perm === 'granted' && state.pushSubscribed
+            ? 'Device registered — Web Push active.'
+            : perm === 'granted'
+              ? 'Permission granted — tap Enable Push to register this device.'
+              : 'Permission not requested — tap Enable Push for lock-screen alerts.';
+    const pushBtn = !window.isSecureContext || !pushSupported || perm === 'unsupported'
       ? ''
       : perm === 'granted' && state.pushSubscribed
-      ? '<button type="button" class="market-mini-btn" id="settingsTestPush">Test Alert</button>'
+      ? '<div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="market-mini-btn" id="settingsTestPush">Send Test Notification</button><button type="button" class="market-mini-btn" id="settingsDisablePush">Disable</button></div>'
       : '<button type="button" class="market-mini-btn" id="settingsEnablePush">Enable Push</button>';
+
+    const devicesList = Array.isArray(state.pushDevices) ? state.pushDevices : [];
+    const devicesHtml = devicesList.length
+      ? devicesList.map(d => {
+          const statusLabel = d.expired
+            ? 'Subscription expired'
+            : d.lastDispatchStatus
+              ? (d.lastDispatchStatus >= 200 && d.lastDispatchStatus < 300 ? `Accepted by push provider (HTTP ${d.lastDispatchStatus})` : `Delivery failed (HTTP ${d.lastDispatchStatus})`)
+              : 'Device registered';
+          return `<div class="notif-topic-pref-row" style="padding:8px 10px;">
+            <div class="notif-topic-pref-head">
+              <div class="notif-topic-pref-title">
+                <strong>${esc(d.deviceLabel || d.platform || 'Device')}</strong>
+                <small>${esc(d.platform || 'unknown')} · ${esc(statusLabel)}</small>
+              </div>
+              <div class="notif-topic-pref-right" style="gap:6px;">
+                <button type="button" class="market-mini-btn" data-test-device="${esc(d.deviceId)}">Test</button>
+                <button type="button" class="market-mini-btn" data-remove-device="${esc(d.deviceId)}">Remove</button>
+              </div>
+            </div>
+          </div>`;
+        }).join('')
+      : '<div style="font-size:12px;opacity:.72;padding:6px 2px;">No registered devices for this session yet.</div>';
 
     host.innerHTML = `<div class="notif-settings-wrap">
       <div class="notif-push-bar"><span>${esc(pushStatus)}</span>${pushBtn}</div>
+      <div class="notif-settings-kicker">REGISTERED DEVICES (${devicesList.length})</div>
+      <div class="notif-topic-pref-list" id="notifDevicesList">${devicesHtml}</div>
       <div class="notif-freq-card">
         <strong>GLOBAL DISPATCH FREQUENCY</strong>
         <div class="notif-freq-group">${freqCards}</div>
@@ -3527,7 +3633,35 @@
     });
 
     host.querySelector('#settingsEnablePush')?.addEventListener('click', enablePriorityPushFromGesture);
-    host.querySelector('#settingsTestPush')?.addEventListener('click', sendTestPriorityAlert);
+    host.querySelector('#settingsTestPush')?.addEventListener('click', () => sendTestPriorityAlert());
+    host.querySelector('#settingsDisablePush')?.addEventListener('click', disablePriorityPush);
+    host.querySelectorAll('[data-test-device]').forEach(btn => {
+      btn.addEventListener('click', () => sendTestPriorityAlert(btn.dataset.testDevice));
+    });
+    host.querySelectorAll('[data-remove-device]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const deviceId = btn.dataset.removeDevice;
+        try {
+          await fetch('/api/push/devices/remove', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+            body: JSON.stringify({ session: followSession(), deviceId })
+          });
+          state.pushDevices = null;
+          renderNotifSettings();
+        } catch (_) {}
+      });
+    });
+    if (state.pushDevices == null && !state.pushDevicesLoading) {
+      state.pushDevicesLoading = true;
+      getJSON(`/api/push/devices?session=${encodeURIComponent(followSession())}`).then(res => {
+        state.pushDevicesLoading = false;
+        if (res && Array.isArray(res.devices)) {
+          state.pushDevices = res.devices;
+          if ($('notifSettingsView')?.offsetParent !== null) renderNotifSettings();
+        }
+      }).catch(() => { state.pushDevicesLoading = false; });
+    }
     host.querySelectorAll('[data-global-freq]').forEach(btn => {
       btn.addEventListener('click', () => {
         const next = getNotifPrefs();

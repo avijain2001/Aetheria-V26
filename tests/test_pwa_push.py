@@ -216,3 +216,134 @@ def test_extract_entities_filters_numbers_and_generic_starters():
     assert "israeli" in low
     assert "golan" in low
     assert "un" in low
+
+
+def test_vapid_db_persistence_and_non_local_subject(monkeypatch, tmp_path):
+    con = _mem_db()
+    con.execute(
+        "CREATE TABLE IF NOT EXISTS system_metrics (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)"
+    )
+    con.commit()
+
+    monkeypatch.delenv("VAPID_PUBLIC_KEY", raising=False)
+    monkeypatch.delenv("VAPID_PRIVATE_KEY", raising=False)
+    monkeypatch.delenv("VAPID_SUBJECT", raising=False)
+    monkeypatch.setattr(push_service, "VAPID_KEY_FILE", tmp_path / "vapid_keys.json")
+    monkeypatch.setattr(push_service, "_CACHED_KEYS", None)
+
+    _, pub1, subject = push_service._load_or_create_vapid_keys(con)
+    assert not subject.endswith(".local")
+    assert subject.startswith("https://") or subject.startswith("mailto:")
+
+    # Simulate ephemeral container restart: clear memory cache and delete local file
+    monkeypatch.setattr(push_service, "_CACHED_KEYS", None)
+    if (tmp_path / "vapid_keys.json").exists():
+        (tmp_path / "vapid_keys.json").unlink()
+
+    _, pub2, _ = push_service._load_or_create_vapid_keys(con)
+    assert pub2 == pub1
+    con.close()
+
+
+def test_multi_device_management_and_dispatch_telemetry():
+    con = _mem_db()
+    sub_ios = {
+        "endpoint": "https://web.push.apple.com/Q123",
+        "keys": {"p256dh": "BTestIOS", "auth": "AuthIOS"},
+    }
+    sub_android = {
+        "endpoint": "https://fcm.googleapis.com/fcm/send/A456",
+        "keys": {"p256dh": "BTestAnd", "auth": "AuthAnd"},
+    }
+    r1 = push_service.save_subscription(
+        con, "sess-multi", sub_ios, topics=["India"],
+        user_agent="Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15"
+    )
+    r2 = push_service.save_subscription(
+        con, "sess-multi", sub_android, topics=["Markets"],
+        user_agent="Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/124.0.0.0 Mobile"
+    )
+    assert r1["deviceId"] and r2["deviceId"] and r1["deviceId"] != r2["deviceId"]
+
+    push_service.record_dispatch_result(con, sub_ios["endpoint"], True, 201, "sent")
+    push_service.record_dispatch_result(con, sub_android["endpoint"], False, 410, "Gone")
+
+    devices = push_service.list_session_devices(con, "sess-multi")
+    assert len(devices) == 2
+    by_plat = {d["platform"]: d for d in devices}
+    assert by_plat["ios"]["lastDispatchStatus"] == 201
+    assert by_plat["ios"]["expired"] is False
+    assert by_plat["android"]["lastDispatchStatus"] == 410
+    assert by_plat["android"]["expired"] is True
+
+    deleted = push_service.delete_device_by_id(con, "sess-multi", r1["deviceId"])
+    assert deleted == 1
+    assert len(push_service.list_session_devices(con, "sess-multi")) == 1
+    con.close()
+
+
+def test_mocked_send_web_push_and_material_update_dispatch(monkeypatch):
+    import threading
+    import time
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    con = _mem_db()
+    ua_priv = ec.generate_private_key(ec.SECP256R1())
+    p256dh = push_service._b64url_encode(
+        ua_priv.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+    )
+    auth = push_service._b64url_encode(b"0123456789abcdef")
+
+    sub_ok = {"endpoint": "https://fcm.googleapis.com/fcm/send/ok-1", "keys": {"p256dh": p256dh, "auth": auth}}
+    sub_gone = {"endpoint": "https://web.push.apple.com/gone-2", "keys": {"p256dh": p256dh, "auth": auth}}
+    push_service.save_subscription(con, "sess-disp", sub_ok, topics=["India"], frequency="frequent")
+    push_service.save_subscription(con, "sess-disp", sub_gone, topics=["India"], frequency="frequent")
+
+    class _FakeResp:
+        status = 201
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    def _fake_urlopen(req, timeout=8):
+        if "gone-2" in req.full_url:
+            raise push_service.urllib.error.HTTPError(req.full_url, 410, "Gone", {}, None)
+        return _FakeResp()
+
+    monkeypatch.setattr(push_service.urllib.request, "urlopen", _fake_urlopen)
+
+    class _NoCloseCon:
+        def __init__(self, c): self._c = c
+        def __getattr__(self, name): return getattr(self._c, name)
+        def close(self): pass
+
+    lock = threading.Lock()
+    now_ts = time.time()
+    event = {
+        "id": "evt-mat-1",
+        "topic": "India",
+        "title": "RBI announces liquidity framework update",
+        "last_seen": now_ts,
+        "last_change": now_ts,
+        "urgency": 0.85,
+    }
+    sent1 = push_service.dispatch_topic_push_for_events(lambda: _NoCloseCon(con), lock, [event])
+    assert sent1 == 1
+    # Gone subscription should have been cleaned up
+    rem = con.execute("SELECT endpoint FROM push_subscriptions").fetchall()
+    assert [r["endpoint"] for r in rem] == [sub_ok["endpoint"]]
+
+    row_log_1 = con.execute("SELECT sent_at FROM push_dispatch_log WHERE event_id='evt-mat-1'").fetchone()
+    assert row_log_1 is not None
+
+    # Material update (>1800s newer last_change) should re-dispatch and update sent_at without IntegrityError
+    event_update = dict(event, last_change=now_ts + 2400)
+    sent2 = push_service.dispatch_topic_push_for_events(lambda: _NoCloseCon(con), lock, [event_update])
+    assert sent2 == 1
+    con.close()
+
+
+def test_sw_pushsubscriptionchange_and_clean_options():
+    sw_text = (ROOT / "web" / "sw.js").read_text(encoding="utf-8")
+    assert "pushsubscriptionchange" in sw_text
+    assert "image: payload.image || undefined" not in sw_text

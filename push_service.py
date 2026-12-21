@@ -50,8 +50,8 @@ def _b64url_decode(val: str) -> bytes:
     return base64.urlsafe_b64decode(s.encode("ascii"))
 
 
-def _load_or_create_vapid_keys() -> Tuple[ec.EllipticCurvePrivateKey, str, str]:
-    """Load VAPID keys from env or data/vapid_keys.json, generating if absent."""
+def _load_or_create_vapid_keys(con=None) -> Tuple[ec.EllipticCurvePrivateKey, str, str]:
+    """Load VAPID keys from env, DB system_metrics, or data/vapid_keys.json, generating if absent."""
     global _CACHED_KEYS
     with _VAPID_LOCK:
         if _CACHED_KEYS is not None:
@@ -59,7 +59,10 @@ def _load_or_create_vapid_keys() -> Tuple[ec.EllipticCurvePrivateKey, str, str]:
 
         env_pub = os.environ.get("VAPID_PUBLIC_KEY", "").strip()
         env_priv = os.environ.get("VAPID_PRIVATE_KEY", "").strip()
-        subject = os.environ.get("VAPID_SUBJECT", "mailto:alerts@aetheria.local").strip()
+        default_subj = "https://aetheria-v26.onrender.com"
+        subject = os.environ.get("VAPID_SUBJECT", default_subj).strip() or default_subj
+        if subject.endswith(".local"):
+            subject = default_subj
 
         if env_pub and env_priv:
             if "BEGIN" in env_priv:
@@ -70,11 +73,29 @@ def _load_or_create_vapid_keys() -> Tuple[ec.EllipticCurvePrivateKey, str, str]:
             _CACHED_KEYS = (priv_key, env_pub, subject)
             return _CACHED_KEYS
 
+        # Try DB system_metrics first (survives ephemeral cloud restarts like Render)
+        if con is not None:
+            try:
+                r_pub = con.execute("SELECT value FROM system_metrics WHERE key='vapid_public_key'").fetchone()
+                r_priv = con.execute("SELECT value FROM system_metrics WHERE key='vapid_private_key'").fetchone()
+                if r_pub and r_priv and r_pub[0] and r_priv[0]:
+                    priv_int = int.from_bytes(_b64url_decode(str(r_priv[0])), "big")
+                    priv_key = ec.derive_private_key(priv_int, ec.SECP256R1())
+                    _CACHED_KEYS = (priv_key, str(r_pub[0]), subject)
+                    return _CACHED_KEYS
+            except Exception:
+                try:
+                    con.rollback()
+                except Exception:
+                    pass
+
         if VAPID_KEY_FILE.exists():
             try:
                 saved = json.loads(VAPID_KEY_FILE.read_text(encoding="utf-8"))
                 priv_int = int.from_bytes(_b64url_decode(saved["private_key"]), "big")
                 priv_key = ec.derive_private_key(priv_int, ec.SECP256R1())
+                if con is not None:
+                    _persist_vapid_to_db(con, saved["public_key"], saved["private_key"])
                 _CACHED_KEYS = (priv_key, saved["public_key"], subject)
                 return _CACHED_KEYS
             except Exception:
@@ -89,6 +110,8 @@ def _load_or_create_vapid_keys() -> Tuple[ec.EllipticCurvePrivateKey, str, str]:
         pub_b64 = _b64url_encode(pub_bytes)
         priv_b64 = _b64url_encode(priv_bytes)
 
+        if con is not None:
+            _persist_vapid_to_db(con, pub_b64, priv_b64)
         try:
             VAPID_KEY_FILE.parent.mkdir(parents=True, exist_ok=True)
             VAPID_KEY_FILE.write_text(
@@ -100,6 +123,51 @@ def _load_or_create_vapid_keys() -> Tuple[ec.EllipticCurvePrivateKey, str, str]:
 
         _CACHED_KEYS = (priv_key, pub_b64, subject)
         return _CACHED_KEYS
+
+
+def _persist_vapid_to_db(con, pub_b64: str, priv_b64: str) -> None:
+    now_ts = time.time()
+    for k, v in (("vapid_public_key", pub_b64), ("vapid_private_key", priv_b64)):
+        try:
+            con.execute(
+                "INSERT INTO system_metrics(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+                (k, v, now_ts),
+            )
+        except Exception:
+            try:
+                con.rollback()
+            except Exception:
+                pass
+
+
+def detect_platform(user_agent: str = "", endpoint: str = "") -> str:
+    ua = (user_agent or "").lower()
+    ep = (endpoint or "").lower()
+    if "iphone" in ua or "ipad" in ua or "ipod" in ua or "web.push.apple.com" in ep:
+        return "ios"
+    if "android" in ua:
+        return "android"
+    return "desktop"
+
+
+def device_label_from_ua(user_agent: str = "", platform: str = "") -> str:
+    ua = user_agent or ""
+    p = platform or detect_platform(ua)
+    if p == "ios":
+        if "iPad" in ua:
+            return "iPad Home Screen PWA"
+        return "iPhone Home Screen PWA"
+    if p == "android":
+        return "Android Browser / PWA"
+    if "Edg/" in ua:
+        return "Desktop Edge"
+    if "Chrome/" in ua:
+        return "Desktop Chrome"
+    if "Firefox/" in ua:
+        return "Desktop Firefox"
+    if "Safari/" in ua:
+        return "Desktop Safari"
+    return "Web Browser"
 
 
 def get_vapid_public_key() -> str:
@@ -125,7 +193,18 @@ def init_push_tables(con) -> None:
         )
     """)
     is_pg = bool(getattr(con, "is_postgres", False))
-    for col, ddl in (("frequency", "TEXT NOT NULL DEFAULT 'frequent'"), ("topic_prefs", "TEXT NOT NULL DEFAULT '{}'")):
+    extra_cols = (
+        ("frequency", "TEXT NOT NULL DEFAULT 'frequent'"),
+        ("topic_prefs", "TEXT NOT NULL DEFAULT '{}'"),
+        ("device_id", "TEXT DEFAULT ''"),
+        ("platform", "TEXT DEFAULT 'desktop'"),
+        ("device_label", "TEXT DEFAULT ''"),
+        ("last_dispatch_at", "REAL DEFAULT 0"),
+        ("last_dispatch_status", "INTEGER DEFAULT 0"),
+        ("last_dispatch_detail", "TEXT DEFAULT ''"),
+        ("expired", "INTEGER DEFAULT 0"),
+    )
+    for col, ddl in extra_cols:
         try:
             if is_pg:
                 con.execute(f"ALTER TABLE push_subscriptions ADD COLUMN IF NOT EXISTS {col} {ddl}")
@@ -136,6 +215,7 @@ def init_push_tables(con) -> None:
                 con.rollback()
             except Exception:
                 pass
+    _load_or_create_vapid_keys(con)
     con.execute("CREATE INDEX IF NOT EXISTS idx_push_sub_session ON push_subscriptions(session)")
     con.execute("""
         CREATE TABLE IF NOT EXISTS push_dispatch_log(
@@ -242,21 +322,95 @@ def save_subscription(
         except Exception:
             pass
 
+    device_id = hashlib.sha256(endpoint.encode("utf-8")).hexdigest()[:12]
+    platform = detect_platform(user_agent, endpoint)
+    device_label = device_label_from_ua(user_agent, platform)
+
     if existing:
         con.execute(
             """UPDATE push_subscriptions
-               SET session=?, p256dh=?, auth=?, topics=?, frequency=?, topic_prefs=?, user_agent=?, updated_at=?
+               SET session=?, p256dh=?, auth=?, topics=?, frequency=?, topic_prefs=?, user_agent=?, device_id=?, platform=?, device_label=?, expired=0, updated_at=?
                WHERE endpoint=?""",
-            (session, p256dh, auth, topics_json, norm_freq, prefs_json, user_agent[:240], now_ts, endpoint),
+            (session, p256dh, auth, topics_json, norm_freq, prefs_json, user_agent[:240], device_id, platform, device_label, now_ts, endpoint),
         )
     else:
         con.execute(
-            """INSERT INTO push_subscriptions(endpoint, session, p256dh, auth, topics, frequency, topic_prefs, user_agent, created_at, updated_at, last_notified_at)
-               VALUES(?,?,?,?,?,?,?,?,?,?,0)""",
-            (endpoint, session, p256dh, auth, topics_json, norm_freq, prefs_json, user_agent[:240], now_ts, now_ts),
+            """INSERT INTO push_subscriptions(endpoint, session, p256dh, auth, topics, frequency, topic_prefs, user_agent, device_id, platform, device_label, expired, created_at, updated_at, last_notified_at)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,0,?,?,0)""",
+            (endpoint, session, p256dh, auth, topics_json, norm_freq, prefs_json, user_agent[:240], device_id, platform, device_label, now_ts, now_ts),
         )
     con.commit()
-    return {"ok": True, "endpoint": endpoint, "subscribedTopics": norm_topics, "frequency": norm_freq, "topicPrefs": norm_prefs}
+    return {
+        "ok": True,
+        "endpoint": endpoint,
+        "deviceId": device_id,
+        "platform": platform,
+        "deviceLabel": device_label,
+        "subscribedTopics": norm_topics,
+        "frequency": norm_freq,
+        "topicPrefs": norm_prefs,
+    }
+
+
+def record_dispatch_result(con, endpoint: str, ok: bool, status: int, detail: str) -> None:
+    if not endpoint:
+        return
+    now_ts = time.time()
+    is_expired = 1 if status in (404, 410) else 0
+    con.execute(
+        """UPDATE push_subscriptions
+           SET last_dispatch_at=?, last_dispatch_status=?, last_dispatch_detail=?, expired=?,
+               last_notified_at=CASE WHEN ?=1 THEN ? ELSE last_notified_at END
+           WHERE endpoint=?""",
+        (now_ts, int(status or 0), str(detail or "")[:180], is_expired, 1 if ok else 0, now_ts, endpoint),
+    )
+    con.commit()
+
+
+def list_session_devices(con, session: str) -> List[Dict[str, Any]]:
+    if not session:
+        return []
+    rows = con.execute(
+        """SELECT endpoint, device_id, platform, device_label, topics, frequency, created_at, updated_at,
+                  last_dispatch_at, last_dispatch_status, last_dispatch_detail, expired
+           FROM push_subscriptions WHERE session=? ORDER BY updated_at DESC""",
+        (session,),
+    ).fetchall()
+    out: List[Dict[str, Any]] = []
+    for r in rows:
+        ep = str(r["endpoint"] or "")
+        did = str(r["device_id"] or "") or hashlib.sha256(ep.encode("utf-8")).hexdigest()[:12]
+        try:
+            tops = normalize_topics(json.loads(r["topics"] or "[]"))
+        except Exception:
+            tops = []
+        out.append({
+            "deviceId": did,
+            "platform": r["platform"] or detect_platform("", ep),
+            "deviceLabel": r["device_label"] or "Registered Device",
+            "subscribedTopics": tops,
+            "frequency": r["frequency"] or "frequent",
+            "createdAt": r["created_at"],
+            "updatedAt": r["updated_at"],
+            "lastDispatchAt": r["last_dispatch_at"] or 0,
+            "lastDispatchStatus": int(r["last_dispatch_status"] or 0),
+            "lastDispatchDetail": r["last_dispatch_detail"] or "",
+            "expired": bool(r["expired"]),
+        })
+    return out
+
+
+def delete_device_by_id(con, session: str, device_id: str) -> int:
+    if not session or not device_id:
+        return 0
+    rows = con.execute("SELECT endpoint, device_id FROM push_subscriptions WHERE session=?", (session,)).fetchall()
+    removed = 0
+    for r in rows:
+        ep = str(r["endpoint"] or "")
+        did = str(r["device_id"] or "") or hashlib.sha256(ep.encode("utf-8")).hexdigest()[:12]
+        if did == device_id:
+            removed += delete_subscription(con, endpoint=ep)
+    return removed
 
 
 def update_subscription_topics(
@@ -561,33 +715,36 @@ def dispatch_topic_push_for_events(db_factory, db_lock, events: List[Dict[str, A
                     "event_id": eid,
                 },
             }
-            ok, status, _ = send_web_push(
+            ok, status, detail = send_web_push(
                 {"endpoint": endpoint, "p256dh": sub["p256dh"], "auth": sub["auth"]},
                 payload,
             )
             if ok:
                 sent_count += 1
-                dispatched_pairs.append((endpoint, eid))
+                dispatched_pairs.append((endpoint, eid, status, detail))
                 break  # Rate-limit to 1 priority alert per subscriber per snapshot cycle
             elif status in (404, 410):
-                expired_endpoints.append(endpoint)
+                expired_endpoints.append((endpoint, status, detail))
                 break
+            else:
+                dispatched_pairs.append((endpoint, "", status, detail))
 
     if expired_endpoints or dispatched_pairs:
         with db_lock:
             con = db_factory()
             try:
-                for ep in expired_endpoints:
+                for ep, st, det in expired_endpoints:
+                    record_dispatch_result(con, ep, False, st, det)
                     delete_subscription(con, endpoint=ep)
-                for ep, eid in dispatched_pairs:
-                    con.execute(
-                        "INSERT OR IGNORE INTO push_dispatch_log(endpoint, event_id, sent_at) VALUES(?,?,?)",
-                        (ep, eid, now_ts),
-                    )
-                    con.execute(
-                        "UPDATE push_subscriptions SET last_notified_at=? WHERE endpoint=?",
-                        (now_ts, ep),
-                    )
+                for ep, eid, st, det in dispatched_pairs:
+                    if eid:
+                        con.execute(
+                            "INSERT INTO push_dispatch_log(endpoint, event_id, sent_at) VALUES(?,?,?) ON CONFLICT(endpoint, event_id) DO UPDATE SET sent_at=excluded.sent_at",
+                            (ep, eid, now_ts),
+                        )
+                        record_dispatch_result(con, ep, True, st, det)
+                    else:
+                        record_dispatch_result(con, ep, False, st, det)
                 con.commit()
             finally:
                 con.close()

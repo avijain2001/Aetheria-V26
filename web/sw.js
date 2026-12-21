@@ -1,7 +1,7 @@
 /* Aetheria Service Worker — Offline Caching & Topic-Priority Web Push */
-const SHELL_CACHE = 'aetheria-shell-v29';
-const NEWS_CACHE = 'aetheria-news-v29';
-const MEDIA_CACHE = 'aetheria-media-v29';
+const SHELL_CACHE = 'aetheria-shell-v30';
+const NEWS_CACHE = 'aetheria-news-v30';
+const MEDIA_CACHE = 'aetheria-media-v30';
 
 const MAX_NEWS_CACHE_ENTRIES = 30;
 const MAX_MEDIA_CACHE_ENTRIES = 60;
@@ -9,7 +9,7 @@ const MAX_MEDIA_CACHE_ENTRIES = 60;
 const SHELL_ASSETS = [
   '/',
   '/index.html',
-  '/app.js?v=30.6',
+  '/app.js?v=30.7',
   '/manifest.webmanifest',
   '/icon-192.png',
   '/icon-512.png',
@@ -195,7 +195,6 @@ self.addEventListener('push', (event) => {
     body: payload.body || 'New reporting is available on Aetheria.',
     icon: payload.icon || '/icon-192.png',
     badge: payload.badge || '/icon-192.png',
-    image: payload.image || undefined,
     tag: payload.tag || `aetheria-${topic.toLowerCase()}`,
     renotify: true,
     requireInteraction: false,
@@ -210,6 +209,9 @@ self.addEventListener('push', (event) => {
       event_id: data.event_id || payload.event_id || ''
     }
   };
+  if (payload.image) {
+    options.image = payload.image;
+  }
 
   event.waitUntil(self.registration.showNotification(title, options));
 });
@@ -242,4 +244,30 @@ self.addEventListener('notificationclick', (event) => {
       }
     })
   );
+});
+
+/* Automatic Push Subscription Renewal */
+self.addEventListener('pushsubscriptionchange', (event) => {
+  event.waitUntil((async () => {
+    try {
+      const keyRes = await fetch('/api/push/vapid-public-key', { cache: 'no-store' }).then((r) => r.json());
+      if (!keyRes || !keyRes.publicKey) return;
+      const padding = '='.repeat((4 - (keyRes.publicKey.length % 4)) % 4);
+      const base64 = (keyRes.publicKey + padding).replace(/-/g, '+').replace(/_/g, '/');
+      const rawData = atob(base64);
+      const applicationServerKey = new Uint8Array(rawData.length);
+      for (let i = 0; i < rawData.length; i++) applicationServerKey[i] = rawData.charCodeAt(i);
+      const newSub = await self.registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey
+      });
+      await fetch('/api/push/subscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify({
+          subscription: newSub.toJSON ? newSub.toJSON() : newSub
+        })
+      });
+    } catch (_) {}
+  })());
 });
