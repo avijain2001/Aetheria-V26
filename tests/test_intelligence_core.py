@@ -41,16 +41,19 @@ def test_lifecycle_guardrails_announcement_vs_hearing_vs_enacted():
     ann = intelligence_core.classify_lifecycle_outcome({"title": "Ministry announced proposed telecom bill draft"}, [])
     assert ann["stage"] == "proposed_or_announced"
     assert ann["is_announcement_only"] is True
-    assert "not yet implemented" in ann["guardrail_note"].lower()
+    assert "not yet enacted or implemented" in ann["guardrail_note"].lower()
 
     hear = intelligence_core.classify_lifecycle_outcome({"title": "Supreme Court hears plea on digital privacy rules"}, [])
     assert hear["stage"] == "hearing_or_review"
     assert hear["is_hearing_only"] is True
     assert "not a final judgment" in hear["guardrail_note"].lower()
 
-    enacted = intelligence_core.classify_lifecycle_outcome({"title": "New RBI liquidity circular comes into effect today"}, [])
+    enacted = intelligence_core.classify_lifecycle_outcome({"title": "New RBI liquidity circular comes into effect today", "official_count": 1}, [])
     assert enacted["stage"] == "implemented_or_enacted"
+    assert enacted["official_verified"] is True
     assert enacted["is_announcement_only"] is False
+    unverified = intelligence_core.classify_lifecycle_outcome({"title": "New scheme comes into effect today", "official_count": 0}, [])
+    assert unverified["stage_confidence"] == "unverified_claim"
 
     # Version diff across updates
     updates = [
@@ -95,14 +98,15 @@ def test_policy_tracker_world_memory_missed_news_and_briefing():
 
     pol = intelligence_core.build_india_policy_tracker(con)
     assert pol["count"] == 1
-    assert pol["policies"][0]["stage"] == "approved_or_notified"
+    assert pol["policies"][0]["stage"] == "cabinet_approval"
 
     mem = intelligence_core.query_world_memory(con, "ev_pol")
     assert mem["ok"] is True and mem["version_count"] == 1
 
     missed = intelligence_core.evaluate_coverage_quality(con, ["ev_pol"])
     assert missed["unlinked_official_articles"] == 1
-    assert any(rc["cause"] == "clustering_failure" for rc in missed["root_causes"])
+    assert missed["classification_breakdown"]["genuine_clustering_failure"] == 1
+    assert any(rc["cause"] == "genuine_clustering_failure" for rc in missed["root_causes"])
 
     brief = intelligence_core.build_personal_briefing(con, "sess_b", mode="india")
     assert brief["ok"] is True

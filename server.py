@@ -52,11 +52,17 @@ PORT = int(os.environ.get("PORT", os.environ.get("AETHERIA_PORT", "8000")))
 VERSION = "V26.0"
 _PUSH_TEST_RATE = {}
 USER_AGENT = os.environ.get("AETHERIA_USER_AGENT", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Aetheria/26.0 world-intelligence")
-SCAN_SECONDS = float(os.environ.get("AETHERIA_SCAN_SECONDS", "2.0"))
-SNAPSHOT_SECONDS = float(os.environ.get("AETHERIA_SNAPSHOT_SECONDS", "2.0"))
+RESOURCE_PROFILE = os.environ.get("AETHERIA_RESOURCE_PROFILE", "").strip().lower()
+_PROFILE_DEFAULTS = {
+    "battery_saver": {"scan": "45.0", "snapshot": "45.0", "telemetry": "30.0", "workers": "3"},
+    "balanced": {"scan": "20.0", "snapshot": "20.0", "telemetry": "15.0", "workers": "6"},
+    "performance": {"scan": "6.0", "snapshot": "6.0", "telemetry": "5.0", "workers": "12"},
+}.get(RESOURCE_PROFILE, {"scan": "2.0", "snapshot": "2.0", "telemetry": "3", "workers": "32"})
+SCAN_SECONDS = float(os.environ.get("AETHERIA_SCAN_SECONDS", _PROFILE_DEFAULTS["scan"]))
+SNAPSHOT_SECONDS = float(os.environ.get("AETHERIA_SNAPSHOT_SECONDS", _PROFILE_DEFAULTS["snapshot"]))
 LEARNING_SECONDS = int(os.environ.get("AETHERIA_LEARNING_SECONDS", "300"))
-TELEMETRY_FLUSH_SECONDS = float(os.environ.get("AETHERIA_TELEMETRY_FLUSH_SECONDS", "3"))
-MAX_WORKERS = int(os.environ.get("AETHERIA_WORKERS", "32"))
+TELEMETRY_FLUSH_SECONDS = float(os.environ.get("AETHERIA_TELEMETRY_FLUSH_SECONDS", _PROFILE_DEFAULTS["telemetry"]))
+MAX_WORKERS = int(os.environ.get("AETHERIA_WORKERS", _PROFILE_DEFAULTS["workers"]))
 FEED_TIMEOUT = float(os.environ.get("AETHERIA_FEED_TIMEOUT", "6.0"))
 GDELT_TIMEOUT = float(os.environ.get("AETHERIA_GDELT_TIMEOUT", "12.0"))
 MAX_ITEMS_PER_SOURCE = int(os.environ.get("AETHERIA_MAX_ITEMS_PER_SOURCE", "150"))

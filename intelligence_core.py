@@ -25,12 +25,18 @@ import research_governance
 # Section 3: Story Lifecycle & Outcome Intelligence
 # ---------------------------------------------------------------------------
 _STAGE_RULES = [
-    ("corrected_or_amended", re.compile(r"\b(corrigendum|retract(?:ed|ion)|amended|revised\s+order|clarif(?:ied|ication))\b", re.I)),
-    ("judgment_or_outcome", re.compile(r"\b(verdict|judgment|acquitted|convicted|struck\s+down|upheld|dismissed\s+petition|deal\s+closed|merger\s+completed|elected|sworn\s+in)\b", re.I)),
-    ("implemented_or_enacted", re.compile(r"\b(comes\s+into\s+effect|came\s+into\s+force|enacted|operationali[sz]ed|rolled\s+out|implemented|commissioned|launched\s+services)\b", re.I)),
-    ("approved_or_notified", re.compile(r"\b(gazette\s+notification|official\s+circular|rbi\s+circular|sebi\s+circular|cabinet\s+approv(?:ed|es)|notified\s+rules|admit\s+card\s+released|exam\s+schedule\s+released)\b", re.I)),
-    ("hearing_or_review", re.compile(r"\b(hears\s+plea|listed\s+for\s+hearing|adjourned|notice\s+issued|bench\s+to\s+hear|committee\s+reviewing|panel\s+examining)\b", re.I)),
-    ("proposed_or_announced", re.compile(r"\b(announced|proposed|bill\s+introduced|draft\s+policy|memorandum|mou\s+signed|plans\s+to|seeks\s+to|likely\s+to)\b", re.I)),
+    ("corrected_or_amended", re.compile(r"\b(corrigendum|retract(?:ed|ion)|amended|amendment|revised\s+order|clarif(?:ied|ication))\b|संशोधन|शुद्धिपत्र", re.I)),
+    ("judgment_or_outcome", re.compile(r"\b(verdict|judgment|acquitted|convicted|struck\s+down|upheld|dismissed\s+petition|deal\s+closed|merger\s+completed|elected|sworn\s+in)\b|फैसला|बरी|दोषी", re.I)),
+    ("presidential_assent", re.compile(r"\b(presidential\s+assent|president\s+gives\s+assent|assent\s+to\s+bill)\b|राष्ट्रपति\s+की\s+मंजूरी", re.I)),
+    ("bill_passed", re.compile(r"\b(bill\s+passed|parliament\s+passes|lok\s+sabha\s+passes|rajya\s+sabha\s+passes|assembly\s+passes)\b|विधेयक\s+पारित", re.I)),
+    ("bill_introduced", re.compile(r"\b(bill\s+introduced|tabled\s+in\s+parliament|introduced\s+in\s+lok\s+sabha)\b|विधेयक\s+पेश", re.I)),
+    ("gazette_notification", re.compile(r"\b(gazette\s+notification|notified\s+in\s+gazette|official\s+circular|rbi\s+circular|sebi\s+circular|notified\s+rules)\b|अधिसूचना|राजपत्र", re.I)),
+    ("implemented_or_enacted", re.compile(r"\b(comes\s+into\s+effect|came\s+into\s+force|enacted|operationali[sz]ed|rolled\s+out|commissioned|launched\s+services)\b|लागू\s+हुआ|प्रभावी", re.I)),
+    ("cabinet_approval", re.compile(r"\b(cabinet\s+approv(?:ed|es)|union\s+cabinet\s+clears|admit\s+card\s+released|exam\s+schedule\s+released)\b|कैबिनेट\s+मंजूरी", re.I)),
+    ("court_challenge", re.compile(r"\b(challenged\s+in\s+(?:supreme|high)\s+court|writ\s+petition\s+filed|plea\s+challenges)\b", re.I)),
+    ("hearing_or_review", re.compile(r"\b(hears\s+plea|listed\s+for\s+hearing|adjourned|notice\s+issued|bench\s+to\s+hear|committee\s+reviewing|panel\s+examining)\b|सुनवाई|स्थगित", re.I)),
+    ("draft", re.compile(r"\b(draft\s+bill|draft\s+policy|draft\s+rules|consultation\s+paper|public\s+comments\s+invited)\b|मसौदा", re.I)),
+    ("proposed_or_announced", re.compile(r"\b(announced|proposed|memorandum|mou\s+signed|plans\s+to|seeks\s+to|likely\s+to)\b|घोषणा|प्रस्ताव", re.I)),
 ]
 
 
@@ -47,17 +53,25 @@ def classify_lifecycle_outcome(event_row: Dict[str, Any], update_rows: List[Dict
             stage = label
             break
 
-    is_announcement_only = stage == "proposed_or_announced"
-    is_hearing_only = stage == "hearing_or_review"
+    is_announcement_only = stage in ("proposed_or_announced", "draft", "bill_introduced")
+    is_hearing_only = stage in ("hearing_or_review", "court_challenge")
     is_proposed_date = bool(re.search(r"\b(tentative|proposed\s+date|expected\s+by|likely\s+in)\b", combined, re.I))
-
-    guardrail_note = ""
-    if is_announcement_only:
-        guardrail_note = "Announcement/proposal stage — not yet implemented or enacted."
+    official_verified = int(event_row.get("official_count") or 0) > 0
+    if stage == "implemented_or_enacted" and not official_verified:
+        stage_confidence = "unverified_claim"
+        guardrail_note = "Implementation mentioned in reporting, but not yet backed by an official document or notification."
+    elif is_announcement_only:
+        stage_confidence = "source_reported"
+        guardrail_note = "Announcement/draft/proposal stage — not yet enacted or implemented."
     elif is_hearing_only:
-        guardrail_note = "Court hearing/review stage — not a final judgment or order."
-    elif stage == "approved_or_notified":
-        guardrail_note = "Approved or officially notified; monitor for on-ground implementation."
+        stage_confidence = "source_reported"
+        guardrail_note = "Court hearing/challenge stage — not a final judgment or order."
+    elif stage in ("cabinet_approval", "bill_passed", "presidential_assent", "gazette_notification"):
+        stage_confidence = "official_backed" if official_verified else "source_reported"
+        guardrail_note = "Approved/notified stage; monitor separately for on-ground implementation."
+    else:
+        stage_confidence = "official_backed" if official_verified else "developing"
+        guardrail_note = ""
 
     earliest_note = str(update_rows[-1].get("note") or "") if update_rows else ""
     version_diff = None
@@ -71,6 +85,8 @@ def classify_lifecycle_outcome(event_row: Dict[str, Any], update_rows: List[Dict
 
     return {
         "stage": stage,
+        "stage_confidence": stage_confidence,
+        "official_verified": official_verified,
         "is_announcement_only": is_announcement_only,
         "is_hearing_only": is_hearing_only,
         "is_proposed_date": is_proposed_date,
@@ -124,11 +140,34 @@ def build_structured_impact(event_row: Dict[str, Any], article_rows: List[Dict[s
             "what_would_change_assessment": "Release of an official Gazette notification, circular, or final court verdict.",
         })
 
+    observed = []
+    officially_stated = []
+    independently_reported = []
+    for a in (article_rows or [])[:8]:
+        src = str(a.get("source_name") or a.get("domain") or "Source")
+        if str(a.get("tier") or "").lower() == "official":
+            officially_stated.append({"source": src, "claim": str(a.get("title") or "")})
+        else:
+            independently_reported.append({"source": src, "claim": str(a.get("title") or "")})
+    if affected_sectors:
+        observed.append(f"Reported coverage indicates direct relevance to {', '.join(s['label'] for s in affected_sectors[:3])}.")
+    if float(event_row.get("india_relevance") or 0) >= 0.45:
+        observed.append("Direct Indian institutional, regulatory, or public-interest context identified in linked reports.")
+
+    unknown_impact = []
+    if not officially_stated:
+        unknown_impact.append("No official impact statement or primary document linked yet.")
+    if len(independently_reported) < 2:
+        unknown_impact.append("Independent newsroom verification of real-world impact remains incomplete.")
+
     return {
         "affected_dimensions": affected_sectors,
         "observed_impact": observed or ["Impact remains limited to currently reported developments."],
+        "officially_stated_impact": officially_stated[:4],
+        "independently_reported_impact": independently_reported[:4],
         "potential_future_impact": potential_future,
-        "separation_policy": "Observed impact reflects linked reporting; future implications are explicitly marked as conditional.",
+        "unknown_impact": unknown_impact,
+        "separation_policy": "Directly observed, officially stated, independently reported, future, and unknown impacts are strictly separated with supporting source attribution.",
     }
 
 
@@ -244,9 +283,44 @@ def evaluate_coverage_quality(con, snapshot_event_ids: Optional[List[str]] = Non
     delays = [max(0.0, float(a.get("fetched") or 0) - float(a.get("published") or 0)) for a in official_arts if a.get("published") and a.get("fetched")]
     avg_delay = round(sum(delays) / len(delays), 1) if delays else 0.0
 
+    # Classify unlinked official articles into duplicate / already_covered / not_an_event / genuine_clustering_failure
+    def _toks(s: str) -> set[str]:
+        return {w for w in re.findall(r"[a-zA-Z0-9\u0900-\u097F]{3,}", (s or "").lower())}
+
+    existing_events = [
+        (r["id"], _toks(r["title"] or ""))
+        for r in con.execute("SELECT id, title FROM events WHERE last_seen >= ?", (cutoff,)).fetchall()
+    ]
+    seen_titles = set()
+    cls_counts = {"not_an_event": 0, "duplicate": 0, "already_covered_by_existing_event": 0, "genuine_clustering_failure": 0}
+    classified_samples = []
+    _non_event_re = re.compile(r"\b(tender|vacancy|holiday\s+list|daily\s+bulletin|press\s+kit|corrigendum\s+notice|index\s+of)\b", re.I)
+
+    for a in unlinked:
+        t_norm = re.sub(r"\W+", " ", str(a.get("title") or "").lower()).strip()
+        a_toks = _toks(t_norm)
+        if not t_norm or _non_event_re.search(t_norm) or len(a_toks) < 3:
+            reason = "not_an_event"
+        elif t_norm in seen_titles:
+            reason = "duplicate"
+        elif any(len(a_toks & et) / max(1, len(a_toks | et)) >= 0.45 for _, et in existing_events if et):
+            reason = "already_covered_by_existing_event"
+        else:
+            reason = "genuine_clustering_failure"
+        seen_titles.add(t_norm)
+        cls_counts[reason] += 1
+        if len(classified_samples) < 8:
+            classified_samples.append({"title": a["title"], "source": a["source_name"], "published": a["published"], "classification": reason})
+
     root_causes = []
-    if unlinked:
-        root_causes.append({"cause": "clustering_failure", "count": len(unlinked), "detail": "Official articles ingested but not yet linked to an event."})
+    if cls_counts["genuine_clustering_failure"]:
+        root_causes.append({"cause": "genuine_clustering_failure", "count": cls_counts["genuine_clustering_failure"], "detail": "Unique, event-worthy official articles not linked to any event."})
+    if cls_counts["already_covered_by_existing_event"]:
+        root_causes.append({"cause": "already_covered_by_existing_event", "count": cls_counts["already_covered_by_existing_event"], "detail": "Official articles matching an existing active event headline."})
+    if cls_counts["duplicate"]:
+        root_causes.append({"cause": "duplicate", "count": cls_counts["duplicate"], "detail": "Duplicate official titles within the same window."})
+    if cls_counts["not_an_event"]:
+        root_causes.append({"cause": "not_an_event", "count": cls_counts["not_an_event"], "detail": "Routine notices/tenders/bulletins excluded from missed-event counts."})
     if not_in_snap:
         root_causes.append({"cause": "ranking_or_snapshot_window", "count": len(not_in_snap), "detail": "Linked official events outside the top snapshot slice."})
 
@@ -254,10 +328,12 @@ def evaluate_coverage_quality(con, snapshot_event_ids: Optional[List[str]] = Non
         "window_hours": 48,
         "official_articles_checked": len(official_arts),
         "unlinked_official_articles": len(unlinked),
+        "classification_breakdown": cls_counts,
         "outside_snapshot_count": len(not_in_snap),
+        "avg_publication_to_ingestion_seconds": avg_delay,
         "avg_discovery_delay_seconds": avg_delay,
         "root_causes": root_causes,
-        "sample_missed": [{"title": a["title"], "source": a["source_name"], "published": a["published"]} for a in (unlinked + not_in_snap)[:8]],
+        "sample_missed": classified_samples,
     }
 
 
