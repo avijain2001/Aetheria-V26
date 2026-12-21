@@ -194,7 +194,7 @@ def test_llm_service_honest_fallback_and_no_fabricated_templates():
         {"verification_state": "CONFIRMED", "independent_sources": 2},
     )
     assert res["ok"] is True
-    assert res["ai_mode"] in ("llm", "deterministic_fallback")
+    assert res["ai_mode"] in ("local_llm", "deterministic_grounded")
     assert "RBI Press Releases" in res["sources"]
 
     server_text = (ROOT / "server.py").read_text(encoding="utf-8")
