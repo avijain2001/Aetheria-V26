@@ -5482,12 +5482,6 @@ def _initialize_runtime():
         threading.Thread(target=market_loop,daemon=True,name="aetheria-market").start()
         threading.Thread(target=catalog_loop,daemon=True,name="aetheria-catalog").start()
 
-        try:
-            n_merged = consolidate_fragmented_events(window_hours=36)
-            if n_merged > 0:
-                print(f" STARTUP CONSOLIDATION: Merged {n_merged} fragmented events into coherent stories", flush=True)
-        except Exception as exc:
-            print(f" STARTUP CONSOLIDATION: deferred ({type(exc).__name__}: {str(exc)[:160]})", flush=True)
         FEED_INVALIDATED.set()
         try:
             rebuild_snapshot()
@@ -5496,6 +5490,15 @@ def _initialize_runtime():
         except Exception as exc:
             print(f" INITIAL SNAPSHOT: deferred ({type(exc).__name__}: {str(exc)[:160]})",flush=True)
         STARTUP_STATE.update({"ready":True,"error":None})
+        def _async_startup_consolidation():
+            try:
+                n_merged = consolidate_fragmented_events(window_hours=36)
+                if n_merged > 0:
+                    print(f" STARTUP CONSOLIDATION: Merged {n_merged} fragmented events into coherent stories", flush=True)
+                    FEED_INVALIDATED.set()
+            except Exception as exc:
+                print(f" STARTUP CONSOLIDATION: deferred ({type(exc).__name__}: {str(exc)[:160]})", flush=True)
+        threading.Thread(target=_async_startup_consolidation, daemon=True, name="aetheria-startup-consolidate").start()
     except Exception as exc:
         STARTUP_STATE.update({"ready":False,"error":f"{type(exc).__name__}: {str(exc)[:240]}"})
         print(f" STARTUP ERROR: {STARTUP_STATE['error']}",flush=True)
