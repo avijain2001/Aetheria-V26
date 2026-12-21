@@ -28,6 +28,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from db_adapter import get_db, UniversalRow
 import push_service
 import llm_service
+import trust_graph
+import research_governance
 
 # AETHERIA CORE V22.2 — WORLD UNDERSTOOD / INDIA-FIRST INTELLIGENCE
 # Principles:
@@ -305,6 +307,8 @@ def init_db():
         """)
         push_service.init_push_tables(con)
         push_service._load_or_create_vapid_keys(con)
+        trust_graph.init_graph_tables(con)
+        research_governance.init_governance_tables(con)
         ensure_column(con,"sources","max_items","INTEGER")
         ensure_column(con,"sources","language","TEXT")
         ensure_column(con,"sources","country","TEXT")
@@ -1115,6 +1119,10 @@ def _header_block(text: str):
 
 
 def request_bytes(url, etag=None, last_modified=None, timeout=8):
+    allow_priv = os.environ.get("AETHERIA_ALLOW_PRIVATE_FETCH", "") == "1"
+    safe_ok, safe_reason = research_governance.is_safe_public_url(url, allow_private=allow_priv)
+    if not safe_ok:
+        raise ValueError(f"SSRF_BLOCKED:{safe_reason}")
     headers={"User-Agent":USER_AGENT,"Accept":"application/rss+xml,application/atom+xml,application/json,application/xml,text/xml,application/geo+json,*/*"}
     if etag: headers["If-None-Match"]=etag
     if last_modified: headers["If-Modified-Since"]=last_modified
@@ -3481,7 +3489,7 @@ def source_status():
     try:
         con=db_read()
         rows=con.execute("SELECT id,name,provider,url,tier,max_items,last_success,last_failure,failures,items,reliability,interval_sec,enabled,state,last_attempt,last_duration_ms,last_error,language,country,region,city,state_name,discovered_from FROM sources WHERE enabled=1 ORDER BY CASE tier WHEN 'official' THEN 0 WHEN 'publisher' THEN 1 ELSE 2 END,name").fetchall()
-        return [dict(r) for r in rows]
+        return [trust_graph.enrich_source_registry_row(dict(r)) for r in rows]
     except Exception:
         return []
     finally:
@@ -4128,8 +4136,28 @@ def event_detail(eid):
         "latest_image_url":sd.get("latest_image_url") or sd.get("image_url") or "",
         "intelligence":sd.get("intelligence") or {}
     })
+    ev_metrics = _event_evidence_metrics(evidence_src, [], now(), float(d.get("first_seen") or now()))
+    provenance = trust_graph.build_event_provenance(evidence_src, updates, evidence, ev_metrics)
+    media_auth = trust_graph.assess_event_media(evidence_src, d)
+    perspective = trust_graph.build_perspective_comparison(d, evidence_src, updates, provenance)
+    india_region = trust_graph.classify_india_region(f"{d.get('title') or ''} {d.get('primary_description') or ''}")
+    wg_con = None
+    world_graph = {"event_id": eid, "relationships": []}
+    try:
+        wg_con = db()
+        with DB_LOCK:
+            trust_graph.sync_event_to_world_graph(wg_con, d, evidence_src, extract_entities)
+            wg_con.commit()
+        world_graph = trust_graph.get_event_graph(wg_con, eid)
+    except Exception:
+        pass
+    finally:
+        if wg_con:
+            wg_con.close()
     return {"event":event_payload,"sources":src,"timeline":journey_milestones,"journey":journey_milestones,"ai":None,
             "local_ai":local_ai,"evidence":evidence,"context":context,
+            "provenance":provenance,"media_authenticity":media_auth,"perspective_comparison":perspective,
+            "world_graph":world_graph,"india_region":india_region,
             "primary_description":d.get("primary_description") or "",
             "impact_channels":impact_channels(sd),"related":related,"future_watch":future_watch(8),
             "ai_capabilities":intelligence_status()}
@@ -4485,7 +4513,8 @@ def search_articles(query,limit=60):
             con.close()
 
 
-def search_events(query,limit=60):
+def search_events(query,limit=60,filters=None):
+    filters = filters or {}
     q=clean_text(str(query or "")).strip()
     if not q or len(q)<1:
         return []
@@ -4604,6 +4633,35 @@ def search_events(query,limit=60):
             con.close()
 
     enriched=list(results_map.values())
+    f_country = str(filters.get("country") or "").strip().lower()
+    f_state = str(filters.get("state") or "").strip().lower()
+    f_lang = str(filters.get("language") or "").strip().lower()
+    f_source = str(filters.get("source") or "").strip().lower()
+    f_official = str(filters.get("official_only") or "").strip().lower() in ("1", "true", "yes")
+    filtered_out = []
+    for item in enriched:
+        if f_country and f_country not in str(item.get("countries") or "").lower() and not (f_country == "in" and float(item.get("india_relevance") or 0) >= 0.35):
+            continue
+        if f_state and f_state not in (str(item.get("title") or "") + " " + str(item.get("summary") or "") + " " + " ".join(str(x) for x in (item.get("locations") or []))).lower():
+            continue
+        if f_lang and f_lang not in str(item.get("languages") or "").lower():
+            continue
+        if f_source and f_source not in str(item.get("domains") or item.get("domain") or "").lower() and f_source not in str(item.get("source_names") or "").lower():
+            continue
+        if f_official and int(item.get("official_count") or 0) <= 0:
+            continue
+        reasons = []
+        if q_lower in str(item.get("title") or "").lower():
+            reasons.append("Exact phrase in headline")
+        elif any(t in str(item.get("title") or "").lower() for t in terms):
+            reasons.append("Keyword match in headline")
+        if any(t in " ".join(str(x) for x in (item.get("entities") or [])).lower() for t in terms):
+            reasons.append("Matched tracked entity")
+        if not reasons:
+            reasons.append("Matched summary or source context")
+        item["match_reasons"] = reasons
+        filtered_out.append(item)
+    enriched = filtered_out
     enriched.sort(key=lambda x:(x.get("score",0),x.get("last_seen") or x.get("published") or 0),reverse=True)
     return enriched[:max(1,min(60,limit))]
 
@@ -5316,6 +5374,127 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(200, {"ok": True}); return
             except Exception as exc:
                 self.send_json(500, {"ok": False, "error": str(exc)}); return
+        if path == "/api/profile":
+            try:
+                n = int(self.headers.get("Content-Length", "0"))
+                data = json.loads(self.rfile.read(n) or b"{}")
+                sess = str(data.get("session") or "default").strip()[:80]
+                with DB_LOCK:
+                    con = db()
+                    try:
+                        prof = research_governance.save_user_profile(con, sess, data)
+                        con.commit()
+                    finally:
+                        con.close()
+                self.send_json(200, {"ok": True, "profile": prof}); return
+            except Exception as exc:
+                self.send_json(500, {"ok": False, "error": str(exc)}); return
+        if path == "/api/profile/signal":
+            try:
+                n = int(self.headers.get("Content-Length", "0"))
+                data = json.loads(self.rfile.read(n) or b"{}")
+                sess = str(data.get("session") or "default").strip()[:80]
+                eid = str(data.get("event_id") or "").strip()
+                sig = str(data.get("signal") or "").strip()
+                note = str(data.get("note") or "")
+                with DB_LOCK:
+                    con = db()
+                    try:
+                        res = research_governance.record_feedback_signal(con, sess, eid, sig, note)
+                        con.commit()
+                    finally:
+                        con.close()
+                self.send_json(200 if res.get("ok") else 400, res); return
+            except Exception as exc:
+                self.send_json(500, {"ok": False, "error": str(exc)}); return
+        if path == "/api/profile/delete":
+            try:
+                n = int(self.headers.get("Content-Length", "0"))
+                data = json.loads(self.rfile.read(n) or b"{}")
+                sess = str(data.get("session") or "").strip()[:80]
+                if not sess:
+                    self.send_json(400, {"ok": False, "error": "session required"}); return
+                with DB_LOCK:
+                    con = db()
+                    try:
+                        res = research_governance.delete_user_data(con, sess)
+                        con.commit()
+                    finally:
+                        con.close()
+                self.send_json(200, res); return
+            except Exception as exc:
+                self.send_json(500, {"ok": False, "error": str(exc)}); return
+        if path == "/api/library":
+            try:
+                n = int(self.headers.get("Content-Length", "0"))
+                data = json.loads(self.rfile.read(n) or b"{}")
+                sess = str(data.get("session") or "default").strip()[:80]
+                if data.get("action") == "delete" and data.get("id"):
+                    with DB_LOCK:
+                        con = db()
+                        try:
+                            deleted = research_governance.delete_library_item(con, sess, str(data["id"]))
+                            con.commit()
+                        finally:
+                            con.close()
+                    self.send_json(200, {"ok": True, "deleted": deleted}); return
+                with DB_LOCK:
+                    con = db()
+                    try:
+                        res = research_governance.upsert_library_item(con, sess, data)
+                        con.commit()
+                    finally:
+                        con.close()
+                self.send_json(200, res); return
+            except Exception as exc:
+                self.send_json(500, {"ok": False, "error": str(exc)}); return
+        if path == "/api/research/projects":
+            try:
+                n = int(self.headers.get("Content-Length", "0"))
+                data = json.loads(self.rfile.read(n) or b"{}")
+                sess = str(data.get("session") or "default").strip()[:80]
+                with DB_LOCK:
+                    con = db()
+                    try:
+                        res = research_governance.create_or_update_research_project(con, sess, data)
+                        con.commit()
+                    finally:
+                        con.close()
+                self.send_json(200, res); return
+            except Exception as exc:
+                self.send_json(500, {"ok": False, "error": str(exc)}); return
+        if path in ("/api/editorial/queue", "/api/rights"):
+            if not research_governance.verify_admin_token(self.headers):
+                self.send_json(403, {"ok": False, "error": "admin_token_required"}); return
+            try:
+                n = int(self.headers.get("Content-Length", "0"))
+                data = json.loads(self.rfile.read(n) or b"{}")
+                with DB_LOCK:
+                    con = db()
+                    try:
+                        ts = now()
+                        if path == "/api/editorial/queue":
+                            rid = str(data.get("id") or stable_id("rev", f"{data.get('event_id','')}|{ts}"))
+                            con.execute(
+                                """INSERT INTO editorial_reviews(id,event_id,category,reason,status,reviewer,reviewer_notes,evidence_links_json,created_at,updated_at)
+                                   VALUES(?,?,?,?,?,?,?,?,?,?)
+                                   ON CONFLICT(id) DO UPDATE SET status=EXCLUDED.status,reviewer=EXCLUDED.reviewer,reviewer_notes=EXCLUDED.reviewer_notes,updated_at=EXCLUDED.updated_at""",
+                                (rid, str(data.get("event_id") or ""), str(data.get("category") or "general"), str(data.get("reason") or ""), str(data.get("status") or "pending"), str(data.get("reviewer") or "admin"), str(data.get("reviewer_notes") or ""), json.dumps(data.get("evidence_links") or []), ts, ts),
+                            )
+                        else:
+                            sid = str(data.get("source_id") or "").strip()
+                            con.execute(
+                                """INSERT INTO content_rights_register(source_id,publisher_name,terms_url,api_licence,permitted_excerpt_chars,image_usage_basis,video_embed_allowed,takedown_status,dispute_notes,updated_at)
+                                   VALUES(?,?,?,?,?,?,?,?,?,?)
+                                   ON CONFLICT(source_id) DO UPDATE SET terms_url=EXCLUDED.terms_url,api_licence=EXCLUDED.api_licence,takedown_status=EXCLUDED.takedown_status,dispute_notes=EXCLUDED.dispute_notes,updated_at=EXCLUDED.updated_at""",
+                                (sid, str(data.get("publisher_name") or sid), str(data.get("terms_url") or ""), str(data.get("api_licence") or "public_rss_metadata"), int(data.get("permitted_excerpt_chars") or 280), str(data.get("image_usage_basis") or "attribution_only"), 1 if data.get("video_embed_allowed") else 0, str(data.get("takedown_status") or "none"), str(data.get("dispute_notes") or ""), ts),
+                            )
+                        con.commit()
+                    finally:
+                        con.close()
+                self.send_json(200, {"ok": True}); return
+            except Exception as exc:
+                self.send_json(500, {"ok": False, "error": str(exc)}); return
         self.send_json(404,{"ok":False,"error":"not found"})
     def do_HEAD(self):
         self._route_request(send_body=False)
@@ -5430,11 +5609,23 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(503,{"ok":False,"error":"Article data is temporarily unavailable"},send_body=send_body); return
             self.send_json(200,{"ok":True,"articles":rows,"limit":int(limit) if str(limit).isdigit() else 60,"offset":int(offset) if str(offset).isdigit() else 0},send_body=send_body); return
         if path=="/api/search":
-            q=urllib.parse.parse_qs(p.query).get("q",[""])[0]
-            results=search_articles(q)
+            qs=urllib.parse.parse_qs(p.query)
+            q=qs.get("q",[""])[0]
+            mode=qs.get("mode",["articles"])[0]
+            filters={
+                "country": qs.get("country",[""])[0],
+                "state": qs.get("state",[""])[0],
+                "language": qs.get("language",[""])[0],
+                "source": qs.get("source",[""])[0],
+                "official_only": qs.get("official_only",[""])[0],
+            }
+            if mode=="events" or any(filters.values()):
+                results=search_events(q, filters=filters)
+            else:
+                results=search_articles(q)
             if results is None:
                 self.send_json(503,{"ok":False,"query":q,"error":"Search data is temporarily unavailable"},send_body=send_body); return
-            self.send_json(200,{"ok":True,"query":q,"results":results},send_body=send_body); return
+            self.send_json(200,{"ok":True,"query":q,"mode":mode,"results":results},send_body=send_body); return
         if path=="/api/suggest":
             q=urllib.parse.parse_qs(p.query).get("q",[""])[0]; self.send_json(200,{"ok":True,"query":q,"results":suggest_events(q)},send_body=send_body); return
         if path=="/api/replay":
@@ -5516,6 +5707,113 @@ class Handler(BaseHTTPRequestHandler):
             eid=path.rsplit("/",1)[-1]; d=event_detail(eid)
             if not d: self.send_json(404,{"ok":False},send_body=send_body); return
             self.send_json(200,{"ok":True,**d},send_body=send_body); return
+        if path=="/api/graph/entity":
+            q=urllib.parse.parse_qs(p.query).get("q",[""])[0]
+            con=db_read()
+            try:
+                res=trust_graph.query_entity_graph(con, q)
+            finally:
+                con.close()
+            self.send_json(200,{"ok":True,**res},send_body=send_body); return
+        if path.startswith("/api/graph/event/"):
+            eid=path.rsplit("/",1)[-1]
+            con=db_read()
+            try:
+                res=trust_graph.get_event_graph(con, eid)
+            finally:
+                con.close()
+            self.send_json(200,{"ok":True,**res},send_body=send_body); return
+        if path=="/api/india/coverage":
+            con=db_read()
+            try:
+                res=trust_graph.compute_india_coverage_matrix(con)
+            finally:
+                con.close()
+            self.send_json(200,{"ok":True,**res},send_body=send_body); return
+        if path=="/api/profile":
+            sess=(urllib.parse.parse_qs(p.query).get("session") or ["default"])[0]
+            con=db_read()
+            try:
+                prof=research_governance.get_user_profile(con, sess)
+            finally:
+                con.close()
+            self.send_json(200,{"ok":True,"profile":prof},send_body=send_body); return
+        if path=="/api/profile/export":
+            sess=(urllib.parse.parse_qs(p.query).get("session") or ["default"])[0]
+            con=db_read()
+            try:
+                exp=research_governance.export_user_data(con, sess)
+            finally:
+                con.close()
+            self.send_json(200,{"ok":True,**exp},send_body=send_body); return
+        if path=="/api/library":
+            qs=urllib.parse.parse_qs(p.query)
+            sess=(qs.get("session") or ["default"])[0]
+            col=(qs.get("collection") or [""])[0]
+            con=db_read()
+            try:
+                items=research_governance.list_library_items(con, sess, col)
+            finally:
+                con.close()
+            self.send_json(200,{"ok":True,"items":items},send_body=send_body); return
+        if path=="/api/research/projects":
+            sess=(urllib.parse.parse_qs(p.query).get("session") or ["default"])[0]
+            con=db_read()
+            try:
+                rows=con.execute("SELECT * FROM research_projects WHERE session=? ORDER BY updated_at DESC LIMIT 30",(sess,)).fetchall()
+                projs=[dict(r) for r in rows]
+            finally:
+                con.close()
+            self.send_json(200,{"ok":True,"projects":projs},send_body=send_body); return
+        if path=="/api/research/report":
+            qs=urllib.parse.parse_qs(p.query)
+            sess=(qs.get("session") or ["default"])[0]
+            pid=(qs.get("project_id") or [""])[0]
+            fmt=(qs.get("format") or ["json"])[0]
+            con=db_read()
+            try:
+                rep=research_governance.generate_research_report(con, sess, pid, fmt)
+            finally:
+                con.close()
+            self.send_json(200 if rep.get("ok") else 404, rep, send_body=send_body); return
+        if path=="/api/rights":
+            con=db_read()
+            try:
+                rows=[dict(r) for r in con.execute("SELECT * FROM content_rights_register ORDER BY updated_at DESC LIMIT 200").fetchall()]
+            finally:
+                con.close()
+            self.send_json(200,{"ok":True,"rights":rows},send_body=send_body); return
+        if path=="/api/editorial/queue":
+            if not research_governance.verify_admin_token(self.headers):
+                self.send_json(403,{"ok":False,"error":"admin_token_required"},send_body=send_body); return
+            con=db_read()
+            try:
+                rows=[dict(r) for r in con.execute("SELECT * FROM editorial_reviews ORDER BY updated_at DESC LIMIT 100").fetchall()]
+            finally:
+                con.close()
+            self.send_json(200,{"ok":True,"reviews":rows},send_body=send_body); return
+        if path=="/api/privacy/inventory":
+            self.send_json(200,{"ok":True,**research_governance.get_dpdp_data_inventory()},send_body=send_body); return
+        if path=="/api/scorecard":
+            con=db_read()
+            try:
+                sc=research_governance.compute_product_scorecard(con)
+            finally:
+                con.close()
+            self.send_json(200,{"ok":True,"scorecard":sc},send_body=send_body); return
+        if path=="/robots.txt":
+            body=b"User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: https://aetheria-v26.onrender.com/sitemap.xml\n"
+            self.send_response(200); self.send_header("Content-Type","text/plain; charset=utf-8"); self.send_header("Content-Length",str(len(body))); self.end_headers()
+            if send_body: self.wfile.write(body)
+            return
+        if path=="/sitemap.xml":
+            with SNAPSHOT_LOCK:
+                evts=list(SNAPSHOT.get("events") or [])[:50]
+            urls="".join(f"<url><loc>https://aetheria-v26.onrender.com/#event/{html.escape(str(e.get('id') or ''))}</loc></url>" for e in evts if e.get("id"))
+            xml_body=f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://aetheria-v26.onrender.com/</loc></url>{urls}</urlset>'.encode("utf-8")
+            self.send_response(200); self.send_header("Content-Type","application/xml; charset=utf-8"); self.send_header("Content-Length",str(len(xml_body))); self.end_headers()
+            if send_body: self.wfile.write(xml_body)
+            return
         if path in ("/disclaimer", "/disclaimer.html"):
             target = WEB_DIR / "disclaimer.html"
         else:
@@ -5532,6 +5830,9 @@ class Handler(BaseHTTPRequestHandler):
             data=gzip.compress(data,compresslevel=6)
         self.send_response(200)
         self.send_header("Content-Type",ct)
+        self.send_header("X-Content-Type-Options","nosniff")
+        self.send_header("X-Frame-Options","SAMEORIGIN")
+        self.send_header("Referrer-Policy","strict-origin-when-cross-origin")
         if target.name == "sw.js":
             self.send_header("Cache-Control","no-cache, must-revalidate")
             self.send_header("Service-Worker-Allowed", "/")

@@ -1060,6 +1060,37 @@
             ${relatedMarkup}
           </section>
 
+          ${(() => {
+            const prov = data.provenance || {};
+            const media = data.media_authenticity || {};
+            const persp = data.perspective_comparison || {};
+            const wg = data.world_graph || {};
+            const origin = prov.origin_source;
+            const claims = (prov.claim_provenance || []).slice(0, 4);
+            const rels = (wg.relationships || []).slice(0, 6);
+            return `
+            <section class="read-section" aria-label="Source Transparency and Provenance">
+              <div class="read-section-head-row">
+                <h3 class="read-section-title">✦ TRUST & PROVENANCE CENTRE</h3>
+                <span class="read-section-subtitle">${esc(prov.verification_incomplete ? 'Verification incomplete' : 'Multi-source corroborated')}${prov.syndicated_count ? ` · ${prov.syndicated_count} syndicated copy excluded` : ''}</span>
+              </div>
+              <div class="read-ai-box" style="margin-bottom:8px;">
+                ${origin ? `<p style="margin:0 0 6px;"><strong>Originating report:</strong> ${esc(origin.source_name)} (${esc(origin.tier)})</p>` : ''}
+                ${claims.length ? `<ul style="margin:4px 0 6px;padding-left:18px;">${claims.map(c => `<li><strong>${esc(c.source_name)}</strong> [${esc(String(c.evidence_type || '').replace(/_/g, ' '))}]: ${esc(c.distinction_note)}</li>`).join('')}</ul>` : ''}
+                ${(prov.unknowns || []).length ? `<p style="margin:4px 0 0;font-size:0.86em;opacity:0.85;"><strong>Unknowns:</strong> ${esc((prov.unknowns || [])[0])}</p>` : ''}
+                ${media.status ? `<p style="margin:4px 0 0;font-size:0.86em;opacity:0.85;"><strong>Media authenticity (${esc(media.status)}):</strong> ${esc((media.signals || [])[0] || media.policy_note || '')}</p>` : ''}
+              </div>
+              ${persp.confirmed_facts ? `<div class="read-ai-box" style="margin-bottom:8px;"><strong>MULTI-PERSPECTIVE COMPARISON</strong><p style="margin:4px 0;"><strong>Confirmed:</strong> ${esc(persp.confirmed_facts)}</p>${persp.official_position ? `<p style="margin:4px 0;"><strong>Official position (${esc(persp.official_position.source)}):</strong> ${esc(persp.official_position.position)}</p>` : ''}${persp.source_a ? `<p style="margin:4px 0;"><strong>Source A (${esc(persp.source_a.source)}):</strong> ${esc(persp.source_a.position)}</p>` : ''}${persp.source_b ? `<p style="margin:4px 0;"><strong>Source B (${esc(persp.source_b.source)}):</strong> ${esc(persp.source_b.position)}</p>` : ''}</div>` : ''}
+              ${rels.length ? `<div class="read-ai-box" style="margin-bottom:8px;"><strong>WORLD GRAPH CONNECTIONS</strong><div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;">${rels.map(r => `<span class="meta-pill">${esc(r.source_name || '')} → ${esc(String(r.relation_type || '').replace(/_/g, ' '))} → ${esc(r.target_name || '')}</span>`).join('')}</div></div>` : ''}
+              <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;">
+                <button type="button" class="pill-btn" data-save-library="${esc(e.id || targetId)}" data-save-title="${esc(e.title || '')}" data-save-url="${esc(e.url || '')}">Save to Library</button>
+                <button type="button" class="pill-btn" data-pref-signal="more_like_this" data-pref-eid="${esc(e.id || targetId)}">More like this</button>
+                <button type="button" class="pill-btn" data-pref-signal="less_like_this" data-pref-eid="${esc(e.id || targetId)}">Less like this</button>
+                <button type="button" class="pill-btn" data-pref-signal="already_know" data-pref-eid="${esc(e.id || targetId)}">Already know</button>
+              </div>
+            </section>`;
+          })()}
+
           <footer class="read-disclaimer">
             <div class="read-disclaimer-divider"></div>
             <p class="read-disclaimer-text">AI-generated analysis may contain mistakes or misinterpret information. Aetheria does not certify or verify news. Please consult the original sources.</p>
@@ -1073,6 +1104,32 @@
         const rs = getReadNotifIds();
         rs.add(String(e.id || targetId));
         saveReadNotifIds(rs);
+        modal.querySelectorAll('[data-save-library]').forEach(btn => {
+          btn.addEventListener('click', async () => {
+            btn.disabled = true;
+            try {
+              await fetch('/api/library', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ session: followSession(), event_id: btn.dataset.saveLibrary, title: btn.dataset.saveTitle || 'Saved Story', url: btn.dataset.saveUrl || '' })
+              });
+              btn.textContent = 'Saved ✓';
+            } catch { btn.textContent = 'Save failed'; btn.disabled = false; }
+          });
+        });
+        modal.querySelectorAll('[data-pref-signal]').forEach(btn => {
+          btn.addEventListener('click', async () => {
+            btn.disabled = true;
+            try {
+              await fetch('/api/profile/signal', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ session: followSession(), event_id: btn.dataset.prefEid, signal: btn.dataset.prefSignal })
+              });
+              btn.textContent = 'Recorded ✓';
+            } catch { btn.disabled = false; }
+          });
+        });
         markNotifReadVersion(e.id || targetId, Number(e.latest_published || e.last_seen || 0));
       }
       $('storyAudioBtn')?.addEventListener('click', (ev) => {
@@ -2156,8 +2213,11 @@
   }
 
   function renderSearchPage() {
-    $('mainView').innerHTML = `<section class="route-page"><div class="section-heading"><div><span class="section-kicker">DISCOVERY</span><h1>Search</h1><p class="route-sub">Search live news, topics, sources, or market symbols (case-insensitive).</p></div></div><div class="route-search" style="position:relative;"><input id="routeSearchInput" type="search" autocomplete="off" placeholder="Search live news, topics, sources or tickers…" value="${esc(state.searchQuery || '')}" aria-label="Search live news"><div class="search-suggestions" id="routeSearchSuggestions" aria-live="polite"></div><button id="routeSearchButton" class="btn-primary" type="button">Search</button></div><div class="latest-card" id="searchResults">${state.searchQuery ? loadingRows('Searching live reporting...') : '<div class="empty-state">Enter a search term.</div>'}</div></section>`;
+    $('mainView').innerHTML = `<section class="route-page"><div class="section-heading"><div><span class="section-kicker">DISCOVERY</span><h1>Search</h1><p class="route-sub">Search live news, events, entities, Indian states, sources, or market symbols (case-insensitive).</p></div></div><div class="route-search" style="position:relative;"><input id="routeSearchInput" type="search" autocomplete="off" placeholder="Search live news, entities, states or tickers…" value="${esc(state.searchQuery || '')}" aria-label="Search live news"><div class="search-suggestions" id="routeSearchSuggestions" aria-live="polite"></div><button id="routeSearchButton" class="btn-primary" type="button">Search</button></div><div class="search-filters-bar" style="display:flex;flex-wrap:wrap;gap:8px;margin:10px 0;"><select id="searchModeFilter" aria-label="Search mode"><option value="articles">Articles</option><option value="events">Events & Claims</option></select><select id="searchCountryFilter" aria-label="Country filter"><option value="">All Countries</option><option value="IN">India</option><option value="US">United States</option><option value="GB">United Kingdom</option></select><input id="searchStateFilter" type="text" placeholder="Indian State / City (e.g. Delhi, Punjab)" aria-label="State or city filter" style="min-width:190px;"><label style="display:inline-flex;align-items:center;gap:4px;font-size:0.88em;"><input id="searchOfficialOnly" type="checkbox"> Official Sources Only</label></div><div class="latest-card" id="searchResults">${state.searchQuery ? loadingRows('Searching live reporting...') : '<div class="empty-state">Enter a search term.</div>'}</div></section>`;
     $('routeSearchButton').onclick = () => { $('routeSearchSuggestions')?.classList.remove('open'); runRouteSearch(); };
+    ['searchModeFilter', 'searchCountryFilter', 'searchOfficialOnly'].forEach(fid => {
+      $(fid)?.addEventListener('change', () => { if (($('routeSearchInput')?.value || '').trim()) runRouteSearch(); });
+    });
     $('routeSearchInput').addEventListener('input', () => {
       if (state.routeSearchTimer) clearTimeout(state.routeSearchTimer);
       state.routeSearchTimer = setTimeout(() => updateSearchSuggestions('routeSearchInput', 'routeSearchSuggestions'), 120);
@@ -2193,7 +2253,15 @@
     const resultsHost = $('searchResults'); if (!resultsHost) return;
     resultsHost.innerHTML = loadingRows('Searching live reporting...');
     try {
-      const d = await getJSON(`/api/search?q=${encodeURIComponent(q)}`);
+      const mode = $('searchModeFilter')?.value || 'articles';
+      const country = $('searchCountryFilter')?.value || '';
+      const stateF = ($('searchStateFilter')?.value || '').trim();
+      const officialOnly = $('searchOfficialOnly')?.checked ? '1' : '';
+      const qs = new URLSearchParams({ q, mode });
+      if (country) qs.set('country', country);
+      if (stateF) qs.set('state', stateF);
+      if (officialOnly) qs.set('official_only', officialOnly);
+      const d = await getJSON(`/api/search?${qs.toString()}`);
       resultsHost.innerHTML = articleRows(d.results || []);
       wireDynamicInteractions();
     } catch {
