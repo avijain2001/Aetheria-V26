@@ -3318,6 +3318,10 @@
   }
 
   async function collectPWADiagnostics() {
+    const withTimeout = (p, ms = 2500) => Promise.race([
+      Promise.resolve(p),
+      new Promise(resolve => setTimeout(() => resolve(null), ms))
+    ]).catch(() => null);
     const standaloneDetected = Boolean(window.navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches));
     const info = {
       checkedAt: new Date().toISOString(),
@@ -3341,25 +3345,29 @@
       physicalBackgroundVerified: 'Unverified (test on installed Home Screen app while backgrounded)',
       statusState: getPushStatusInfo().label
     };
+    const [mRes, kr, devRes] = await Promise.all([
+      withTimeout(fetch('/manifest.webmanifest'), 2500),
+      withTimeout(getJSON('/api/push/vapid-public-key'), 2500),
+      withTimeout(getJSON(`/api/push/devices?session=${encodeURIComponent(followSession())}`), 2500)
+    ]);
     try {
-      const mRes = await fetch('/manifest.webmanifest');
-      if (mRes.ok) {
+      if (mRes?.ok) {
         const m = await mRes.json();
         info.manifestValid = Boolean(m?.display === 'standalone' && m?.start_url);
       }
     } catch (_) {}
+    info.vapidConfigured = Boolean(kr?.publicKey);
+    if (devRes && Array.isArray(devRes.devices)) info.backendDevices = devRes.devices.length;
     try {
-      const kr = await getJSON('/api/push/vapid-public-key').catch(() => null);
-      info.vapidConfigured = Boolean(kr?.publicKey);
       if ('serviceWorker' in navigator) {
-        const reg = state.swReg || await navigator.serviceWorker.getRegistration('/');
+        const reg = state.swReg || await withTimeout(navigator.serviceWorker.getRegistration('/'), 2000);
         if (reg) {
           state.swReg = reg;
           info.swRegistered = true;
           info.swScope = reg.scope || '';
           info.swState = reg.active ? reg.active.state : (reg.installing ? 'installing' : 'waiting');
           if (reg.pushManager) {
-            const sub = await reg.pushManager.getSubscription();
+            const sub = await withTimeout(reg.pushManager.getSubscription(), 2000);
             info.localSub = Boolean(sub);
             state.hasLocalPushSub = Boolean(sub);
             if (sub && kr?.publicKey) {
@@ -3368,10 +3376,6 @@
           }
         }
       }
-    } catch (_) {}
-    try {
-      const devRes = await getJSON(`/api/push/devices?session=${encodeURIComponent(followSession())}`).catch(() => null);
-      if (devRes && Array.isArray(devRes.devices)) info.backendDevices = devRes.devices.length;
     } catch (_) {}
     return info;
   }
@@ -3879,18 +3883,32 @@
       ${!isStandaloneMode() ? '<button type="button" id="settingsInstallBtn" class="priority-alert-btn" style="width:100%;margin-top:4px;">Install Aetheria</button>' : ''}
       <div style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px;">
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
-          <button type="button" id="runPushDiagBtn" class="market-mini-btn" style="flex:1;">Run Device Push &amp; Install Diagnostics</button>
-          <button type="button" id="copyPushDiagBtn" class="market-mini-btn" hidden>Copy Report</button>
+          <button type="button" id="runPushDiagBtn" class="market-mini-btn" style="flex:1;">${state.diagHtml ? 'Refresh Diagnostics' : 'Run Device Push &amp; Install Diagnostics'}</button>
+          <button type="button" id="copyPushDiagBtn" class="market-mini-btn" ${state.diagLines ? '' : 'hidden'}>Copy Report</button>
         </div>
-        <div id="pushDiagOutput" hidden style="margin-top:8px;padding:10px 12px;border-radius:10px;background:var(--bg);border:1px solid var(--line);font-size:11.5px;line-height:1.45;color:var(--ink);"></div>
+        <div id="pushDiagOutput" ${state.diagHtml ? '' : 'hidden'} style="margin-top:8px;padding:10px 12px;border-radius:10px;background:var(--bg);border:1px solid var(--line);font-size:11.5px;line-height:1.45;color:var(--ink);">${state.diagHtml || ''}</div>
       </div>
     </div>`;
+    const wireCopyBtn = () => {
+      const copyBtn = host.querySelector('#copyPushDiagBtn');
+      if (copyBtn && state.diagLines) {
+        copyBtn.hidden = false;
+        copyBtn.onclick = async () => {
+          try {
+            await navigator.clipboard.writeText(state.diagLines.join('\n'));
+            copyBtn.textContent = 'Copied ✓';
+          } catch {}
+        };
+      }
+    };
+    wireCopyBtn();
     const renderDiagPanel = async () => {
       const out = host.querySelector('#pushDiagOutput');
-      const copyBtn = host.querySelector('#copyPushDiagBtn');
+      const runBtn = host.querySelector('#runPushDiagBtn');
       if (!out) return;
       out.hidden = false;
       out.innerHTML = 'Running device diagnostics…';
+      state.diagHtml = 'Running device diagnostics…';
       const d = await collectPWADiagnostics();
       const lines = [
         `Status: ${d.statusState}`,
@@ -3908,7 +3926,7 @@
         `Background Verification: ${d.physicalBackgroundVerified}`,
         `Last Checked: ${d.checkedAt}`
       ];
-      out.innerHTML = `
+      const diagHtml = `
         <div style="display:grid;gap:4px;">
           <div><strong>${esc(d.statusState)}</strong></div>
           <div>Platform: ${esc(d.browserHint)} (${esc(d.platform)}) · Standalone: <strong>${esc(String(d.standalone))}</strong></div>
@@ -3920,12 +3938,19 @@
           <details style="margin-top:4px;"><summary style="cursor:pointer;">Technical details</summary><pre style="margin:6px 0 0;white-space:pre-wrap;font-size:10.5px;">${esc(lines.join('\n'))}</pre></details>
         </div>
       `;
-      if (copyBtn) {
-        copyBtn.hidden = false;
-        copyBtn.onclick = async () => {
+      state.diagHtml = diagHtml;
+      state.diagLines = lines;
+      const freshOut = $('notifSettingsView')?.querySelector('#pushDiagOutput') || out;
+      freshOut.hidden = false;
+      freshOut.innerHTML = diagHtml;
+      if (runBtn) runBtn.textContent = 'Refresh Diagnostics';
+      const freshCopy = $('notifSettingsView')?.querySelector('#copyPushDiagBtn');
+      if (freshCopy) {
+        freshCopy.hidden = false;
+        freshCopy.onclick = async () => {
           try {
             await navigator.clipboard.writeText(lines.join('\n'));
-            copyBtn.textContent = 'Copied ✓';
+            freshCopy.textContent = 'Copied ✓';
           } catch {}
         };
       }
