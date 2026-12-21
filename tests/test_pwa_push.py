@@ -185,6 +185,17 @@ def test_push_quiet_hours_helper():
     assert push_service._in_quiet_hours({"enabled": True, "start": "00:00", "end": "23:59"}) is True
 
 
+def test_postgres_sql_safety_and_diagnostics_fields():
+    src = (ROOT / "server.py").read_text(encoding="utf-8")
+    assert "MAX(0.0," not in src
+    assert "strftime('%s','now')" not in src
+    import server
+    diag = server.diagnostics_payload()
+    f = diag.get("freshness", {})
+    for key in ("articles_15m", "articles_30m", "articles_1h", "overdue_sources", "failed_sources", "avg_fetch_duration_ms", "p95_fetch_duration_ms"):
+        assert key in f, f"Missing freshness metric {key}"
+
+
 def test_promotional_article_filtering():
     import server
     assert server._is_promotional_article("Sponsored: Best credit cards 2026", "https://example.com/news/1") is True

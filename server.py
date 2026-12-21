@@ -1965,7 +1965,7 @@ def _load_event_candidates(con,cutoff,limit,path_limit,at=None):
     paths=(
         "last_seen DESC",
         "COALESCE(significance,0) DESC,last_seen DESC",
-        "(COALESCE(velocity,0)*MAX(0.0,1.0-(?-COALESCE(NULLIF(last_change,0),last_seen,?))/(6.0*3600))) DESC,last_seen DESC",
+        "(COALESCE(velocity,0)*CASE WHEN (1.0-(?-COALESCE(NULLIF(last_change,0),last_seen,?))/21600.0)>0.0 THEN (1.0-(?-COALESCE(NULLIF(last_change,0),last_seen,?))/21600.0) ELSE 0.0 END) DESC,last_seen DESC",
         "COALESCE(india_relevance,0) DESC,last_seen DESC",
         "(COALESCE(financial_relevance,0)+COALESCE(geopolitical_relevance,0)+COALESCE(supply_chain_relevance,0)+COALESCE(social_relevance,0)) DESC,last_seen DESC",
         "COALESCE(corroboration,0) DESC,COALESCE(source_count,0) DESC,last_seen DESC",
@@ -1974,7 +1974,7 @@ def _load_event_candidates(con,cutoff,limit,path_limit,at=None):
     )
     ranked_ids=[]
     for index,order in enumerate(paths):
-        params=(cutoff,at,at,path_limit) if index==2 else (cutoff,path_limit)
+        params=(cutoff,at,at,at,at,path_limit) if index==2 else (cutoff,path_limit)
         ranked_ids.append([row[0] for row in con.execute(
             f"SELECT id FROM events WHERE {eligible} ORDER BY {order} LIMIT ?",
             params,
@@ -3497,16 +3497,26 @@ def diagnostics_payload():
     s=source_status()
     t=now()
     con=None
-    art_1h=art_6h=art_24h=0
+    art_15m=art_30m=art_1h=art_6h=art_24h=0
+    evt_new_15m=evt_new_30m=evt_new_1h=0
+    evt_upd_15m=evt_upd_30m=evt_upd_1h=0
     evt_1h=evt_6h=evt_24h=0
     last_fetch_t=None
     last_ingest_t=None
     try:
         con=db_read()
+        art_15m=con.execute("SELECT COUNT(*) FROM articles WHERE fetched>?",(t-900,)).fetchone()[0]
+        art_30m=con.execute("SELECT COUNT(*) FROM articles WHERE fetched>?",(t-1800,)).fetchone()[0]
         art_1h=con.execute("SELECT COUNT(*) FROM articles WHERE fetched>?",(t-3600,)).fetchone()[0]
         art_6h=con.execute("SELECT COUNT(*) FROM articles WHERE fetched>?",(t-6*3600,)).fetchone()[0]
         art_24h=con.execute("SELECT COUNT(*) FROM articles WHERE fetched>?",(t-24*3600,)).fetchone()[0]
+        evt_new_15m=con.execute("SELECT COUNT(*) FROM events WHERE created_at>?",(t-900,)).fetchone()[0]
+        evt_new_30m=con.execute("SELECT COUNT(*) FROM events WHERE created_at>?",(t-1800,)).fetchone()[0]
+        evt_new_1h=con.execute("SELECT COUNT(*) FROM events WHERE created_at>?",(t-3600,)).fetchone()[0]
+        evt_upd_15m=con.execute("SELECT COUNT(*) FROM events WHERE updated_at>?",(t-900,)).fetchone()[0]
+        evt_upd_30m=con.execute("SELECT COUNT(*) FROM events WHERE updated_at>?",(t-1800,)).fetchone()[0]
         evt_1h=con.execute("SELECT COUNT(*) FROM events WHERE updated_at>?",(t-3600,)).fetchone()[0]
+        evt_upd_1h=evt_1h
         evt_6h=con.execute("SELECT COUNT(*) FROM events WHERE updated_at>?",(t-6*3600,)).fetchone()[0]
         evt_24h=con.execute("SELECT COUNT(*) FROM events WHERE updated_at>?",(t-24*3600,)).fetchone()[0]
         last_fetch_row=con.execute("SELECT MAX(last_success) FROM sources").fetchone()
@@ -3541,9 +3551,9 @@ def diagnostics_payload():
     debug_diag = {}
     try:
         con_d = db_read()
-        n_art = con_d.execute("SELECT a.title, s.name, a.published FROM articles a JOIN sources s ON s.id=a.source_id ORDER BY a.published DESC LIMIT 1").fetchone()
-        n_ind = con_d.execute("SELECT a.title, s.name, a.published FROM articles a JOIN sources s ON s.id=a.source_id WHERE s.country='IN' OR s.region='IN' OR a.country='IN' ORDER BY a.published DESC LIMIT 1").fetchone()
-        n_int = con_d.execute("SELECT a.title, s.name, a.published FROM articles a JOIN sources s ON s.id=a.source_id WHERE (s.country!='IN' AND (s.region IS NULL OR s.region!='IN')) AND (a.country IS NULL OR a.country!='IN') ORDER BY a.published DESC LIMIT 1").fetchone()
+        n_art = con_d.execute("SELECT a.title, s.name, a.published FROM articles a JOIN sources s ON s.id=a.source_id WHERE a.published IS NOT NULL ORDER BY a.published DESC LIMIT 1").fetchone()
+        n_ind = con_d.execute("SELECT a.title, s.name, a.published FROM articles a JOIN sources s ON s.id=a.source_id WHERE a.published IS NOT NULL AND (s.country='IN' OR s.region='IN' OR a.country='IN') ORDER BY a.published DESC LIMIT 1").fetchone()
+        n_int = con_d.execute("SELECT a.title, s.name, a.published FROM articles a JOIN sources s ON s.id=a.source_id WHERE a.published IS NOT NULL AND (s.country!='IN' AND (s.region IS NULL OR s.region!='IN')) AND (a.country IS NULL OR a.country!='IN') ORDER BY a.published DESC LIMIT 1").fetchone()
         con_d.close()
         debug_diag = {
             "newest_article": {"title": n_art[0], "source": n_art[1], "published": datetime.fromtimestamp(n_art[2], timezone.utc).isoformat() if n_art and n_art[2] else None} if n_art else None,
@@ -3553,16 +3563,33 @@ def diagnostics_payload():
     except Exception:
         pass
 
+    durs = sorted([float(r.get("last_duration_ms") or 0) for r in s if (r.get("last_duration_ms") or 0) > 0])
+    avg_dur = round(sum(durs) / len(durs), 1) if durs else 0.0
+    p95_dur = round(durs[min(len(durs) - 1, int(len(durs) * 0.95))], 1) if durs else 0.0
+    overdue_cnt = sum(1 for r in s if r.get("enabled", 1) and (t - max(float(r.get("last_success") or 0), float(r.get("last_failure") or 0))) > max(60, int(r.get("interval_sec") or 60)))
     return {
         "ok":True,
         "debug_diagnostics": debug_diag,
         "freshness":{
+            "articles_15m":int(art_15m),
+            "articles_30m":int(art_30m),
             "articles_1h":int(art_1h),
             "articles_6h":int(art_6h),
             "articles_24h":int(art_24h),
+            "events_created_15m":int(evt_new_15m),
+            "events_created_30m":int(evt_new_30m),
+            "events_created_1h":int(evt_new_1h),
+            "events_updated_15m":int(evt_upd_15m),
+            "events_updated_30m":int(evt_upd_30m),
             "events_updated_1h":int(evt_1h),
             "events_updated_6h":int(evt_6h),
             "events_updated_24h":int(evt_24h),
+            "overdue_sources":int(overdue_cnt),
+            "failed_sources":int(sum(1 for r in s if int(r.get("consecutive_failures") or 0) >= 3)),
+            "avg_fetch_duration_ms":avg_dur,
+            "p95_fetch_duration_ms":p95_dur,
+            "last_worker_heartbeat":datetime.fromtimestamp(LAST_WORKER_HEARTBEAT,timezone.utc).isoformat() if LAST_WORKER_HEARTBEAT else None,
+            "snapshot_age_seconds":round(max(0.0, t - snap_built_at), 1) if snap_built_at else None,
             "last_successful_fetch":datetime.fromtimestamp(last_fetch_t,timezone.utc).isoformat() if last_fetch_t else None,
             "last_successful_ingest":datetime.fromtimestamp(last_ingest_t,timezone.utc).isoformat() if last_ingest_t else None,
             "last_snapshot_rebuild":datetime.fromtimestamp(snap_built_at,timezone.utc).isoformat() if snap_built_at else None,
@@ -3643,7 +3670,7 @@ def schedule_due_sources():
         except Exception as exc:
             print(f"[STALL-RECOVERY] {type(exc).__name__}: {str(exc)[:120]}", flush=True)
         con.commit(); con.close()
-    t=now(); src.sort(key=lambda s:(0 if int(s.get("consecutive_failures") or 0)==0 else 1, 0 if s.get("tier")=="official" else 1 if s.get("tier")=="publisher" else 2, s.get("last_success") or 0))
+    t=now(); src.sort(key=lambda s:(0 if (s.get("last_success") or 0)>0 and int(s.get("consecutive_failures") or 0)==0 else 1 if int(s.get("consecutive_failures") or 0)==0 else 2, 0 if s.get("tier")=="official" else 1 if s.get("tier")=="publisher" else 2, s.get("last_success") or 0))
     # Also evict source IDs from SOURCE_INFLIGHT if they have been there too long
     # (defensive measure in case a future callback is dropped by the executor)
     with SOURCE_INFLIGHT_LOCK:
@@ -3658,7 +3685,7 @@ def schedule_due_sources():
     discovery_stagger=0.0
     for s in src:
         with SOURCE_INFLIGHT_LOCK:
-            if len(SOURCE_INFLIGHT) >= MAX_WORKERS * 2:
+            if len(SOURCE_INFLIGHT) >= MAX_WORKERS * 4:
                 break
         sid=s["id"]
         with SOURCE_INFLIGHT_LOCK:
@@ -3803,11 +3830,13 @@ ENGINE_ERROR = None
 ENGINE_ERROR_AT = 0.0
 ENGINE_ERROR_LOCK = threading.Lock()
 LAST_CONSOLIDATION = 0.0
+LAST_WORKER_HEARTBEAT = 0.0
 
 def maintenance_loop():
-    global LAST_LEARNING, ENGINE_ERROR, ENGINE_ERROR_AT, LAST_CONSOLIDATION
+    global LAST_LEARNING, ENGINE_ERROR, ENGINE_ERROR_AT, LAST_CONSOLIDATION, LAST_WORKER_HEARTBEAT
     first=True; last_snapshot=now()
     while not STOP.is_set():
+        LAST_WORKER_HEARTBEAT = now()
         try:
             submitted=schedule_due_sources()
             if FEED_INVALIDATED.is_set() and now()-last_snapshot>=SNAPSHOT_SECONDS:
