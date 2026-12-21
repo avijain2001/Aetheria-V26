@@ -153,3 +153,15 @@ def test_scorecard_and_dpdp_inventory():
     inv = research_governance.get_dpdp_data_inventory()
     assert len(inv["datasets"]) >= 4
     con.close()
+
+
+def test_session_hmac_token_and_ui_routes():
+    tok = research_governance.issue_session_token("sess_test_123")
+    assert research_governance.verify_session_token("sess_test_123", tok) is True
+    assert research_governance.verify_session_token("sess_other", tok) is False
+    assert research_governance.verify_session_token("sess_test_123", "forged") is False
+    app_js = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+    for fn in ("renderLibraryPage", "renderResearchPage", "renderGraphPage", "renderIndiaCoveragePage"):
+        assert f"async function {fn}()" in app_js
+    idx_html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+    assert "Website under development." not in idx_html

@@ -7,14 +7,35 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import hmac
 import io
 import ipaddress
 import json
 import os
+import secrets
 import socket
 import time
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
+
+
+_RUNTIME_SESSION_SECRET = secrets.token_hex(32)
+
+
+def _session_secret() -> bytes:
+    return (os.environ.get("AETHERIA_SESSION_SECRET") or _RUNTIME_SESSION_SECRET).encode("utf-8")
+
+
+def issue_session_token(session: str) -> str:
+    msg = str(session or "").strip().encode("utf-8")
+    return hmac.new(_session_secret(), msg, hashlib.sha256).hexdigest()
+
+
+def verify_session_token(session: str, token: str) -> bool:
+    if not session or not token:
+        return False
+    expected = issue_session_token(session)
+    return hmac.compare_digest(expected, str(token).strip())
 
 
 # ---------------------------------------------------------------------------

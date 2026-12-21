@@ -1,7 +1,7 @@
 /* Aetheria Service Worker — Offline Caching & Topic-Priority Web Push */
-const SHELL_CACHE = 'aetheria-shell-v37';
-const NEWS_CACHE = 'aetheria-news-v37';
-const MEDIA_CACHE = 'aetheria-media-v37';
+const SHELL_CACHE = 'aetheria-shell-v38';
+const NEWS_CACHE = 'aetheria-news-v38';
+const MEDIA_CACHE = 'aetheria-media-v38';
 
 const MAX_NEWS_CACHE_ENTRIES = 30;
 const MAX_MEDIA_CACHE_ENTRIES = 60;
@@ -9,7 +9,7 @@ const MAX_MEDIA_CACHE_ENTRIES = 60;
 const SHELL_ASSETS = [
   '/',
   '/index.html',
-  '/app.js?v=35.0',
+  '/app.js?v=36.0',
   '/manifest.webmanifest',
   '/icon-192.png',
   '/icon-512.png',

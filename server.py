@@ -5415,6 +5415,9 @@ class Handler(BaseHTTPRequestHandler):
                 sess = str(data.get("session") or "").strip()[:80]
                 if not sess:
                     self.send_json(400, {"ok": False, "error": "session required"}); return
+                tok = str(self.headers.get("X-Aetheria-Session-Token") or data.get("session_token") or "").strip()
+                if (tok or os.environ.get("AETHERIA_ENFORCE_SESSION_HMAC") == "1") and not research_governance.verify_session_token(sess, tok):
+                    self.send_json(403, {"ok": False, "error": "invalid_session_token"}); return
                 with DB_LOCK:
                     con = db()
                     try:
@@ -5739,8 +5742,16 @@ class Handler(BaseHTTPRequestHandler):
             finally:
                 con.close()
             self.send_json(200,{"ok":True,"profile":prof},send_body=send_body); return
+        if path=="/api/session/token":
+            sess=(urllib.parse.parse_qs(p.query).get("session") or [""])[0].strip()[:80]
+            if not sess:
+                self.send_json(400,{"ok":False,"error":"session required"},send_body=send_body); return
+            self.send_json(200,{"ok":True,"session":sess,"token":research_governance.issue_session_token(sess)},send_body=send_body); return
         if path=="/api/profile/export":
             sess=(urllib.parse.parse_qs(p.query).get("session") or ["default"])[0]
+            tok=str(self.headers.get("X-Aetheria-Session-Token") or (urllib.parse.parse_qs(p.query).get("token") or [""])[0]).strip()
+            if (tok or os.environ.get("AETHERIA_ENFORCE_SESSION_HMAC") == "1") and not research_governance.verify_session_token(sess, tok):
+                self.send_json(403,{"ok":False,"error":"invalid_session_token"},send_body=send_body); return
             con=db_read()
             try:
                 exp=research_governance.export_user_data(con, sess)

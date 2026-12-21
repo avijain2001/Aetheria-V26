@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const ROUTES = ['Home', 'Latest', 'India', 'World', 'Markets', 'Business', 'Sports', 'Technology', 'Legal', 'Geopolitical', 'Entertainment', 'Follow-up', 'Upcoming Events', 'Aetheria Read', 'Search'];
+  const ROUTES = ['Home', 'Latest', 'India', 'World', 'Markets', 'Business', 'Sports', 'Technology', 'Legal', 'Geopolitical', 'Entertainment', 'Follow-up', 'Upcoming Events', 'Aetheria Read', 'Search', 'Library', 'Research', 'Graph', 'India Coverage'];
   const TOPIC_MAP = { Market: 'Markets', Markets: 'Markets', Geopolitical: 'Geopolitics' };
   const TRACKABLE_TOPICS = ['India', 'World', 'Markets', 'Business', 'Technology', 'Sports', 'Elections', 'Legal', 'Geopolitics', 'Entertainment'];
   const state = {
@@ -2212,6 +2212,105 @@
     }
   }
 
+  async function renderLibraryPage() {
+    const main = $('mainView');
+    main.innerHTML = `<section class="route-page"><div class="section-heading"><div><span class="section-kicker">PERSONAL KNOWLEDGE LIBRARY</span><h1>Saved Stories &amp; Notes</h1><p class="route-sub">Explicitly saved items, research notes, updates since last read, and DPDP data controls.</p></div><div style="display:flex;gap:8px;flex-wrap:wrap;"><button type="button" class="market-mini-btn" id="libExportBtn">Export My Data (JSON)</button><button type="button" class="market-mini-btn" id="libDeleteAllBtn" style="color:var(--red);">Delete Personal Data</button></div></div><div class="latest-card" id="libraryList">${loadingRows('Loading Knowledge Library...')}</div></section>`;
+    try {
+      const d = await getJSON(`/api/library?session=${encodeURIComponent(followSession())}`);
+      const items = d.items || [];
+      $('libraryList').innerHTML = items.length ? items.map(it => `
+        <article class="latest-item" style="padding:14px;border-bottom:1px solid var(--line);">
+          <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start;">
+            <div>
+              <span class="meta-pill">${esc(it.collection_name || 'General')}</span>
+              ${it.has_new_developments ? '<span class="meta-pill" style="background:var(--accent-soft);color:var(--accent);">New developments since last read</span>' : ''}
+              <h3 style="margin:6px 0 4px;">${esc(it.title)}</h3>
+              ${it.notes ? `<p style="margin:4px 0;font-size:13px;color:var(--ink-muted);">${esc(it.notes)}</p>` : ''}
+            </div>
+            <div style="display:flex;gap:6px;flex-shrink:0;">
+              ${it.event_id ? `<button type="button" class="market-mini-btn" data-open-story="${esc(it.event_id)}">Open</button>` : ''}
+              <button type="button" class="market-mini-btn" data-del-lib="${esc(it.id)}">Remove</button>
+            </div>
+          </div>
+        </article>`).join('') : '<div class="empty-state">No saved items yet. Open any story and tap "Save to Library".</div>';
+      $('libraryList').querySelectorAll('[data-open-story]').forEach(b => b.addEventListener('click', () => openStory(b.dataset.openStory)));
+      $('libraryList').querySelectorAll('[data-del-lib]').forEach(b => b.addEventListener('click', async () => {
+        await fetch('/api/library', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ session: followSession(), action: 'delete', id: b.dataset.delLib }) });
+        renderLibraryPage();
+      }));
+    } catch { $('libraryList').innerHTML = '<div class="empty-state">Could not load Knowledge Library.</div>'; }
+    $('libExportBtn')?.addEventListener('click', async () => {
+      const tokRes = await getJSON(`/api/session/token?session=${encodeURIComponent(followSession())}`).catch(() => ({}));
+      const res = await fetch(`/api/profile/export?session=${encodeURIComponent(followSession())}`, { headers: tokRes.token ? { 'X-Aetheria-Session-Token': tokRes.token } : {} });
+      const blob = new Blob([await res.text()], { type: 'application/json' });
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'aetheria-personal-data.json'; a.click();
+    });
+    $('libDeleteAllBtn')?.addEventListener('click', async () => {
+      const tokRes = await getJSON(`/api/session/token?session=${encodeURIComponent(followSession())}`).catch(() => ({}));
+      await fetch('/api/profile/delete', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(tokRes.token ? { 'X-Aetheria-Session-Token': tokRes.token } : {}) }, body: JSON.stringify({ session: followSession() }) });
+      announceAction('Personal profile, library, and follows deleted.');
+      renderLibraryPage();
+    });
+  }
+
+  async function renderResearchPage() {
+    const main = $('mainView');
+    main.innerHTML = `<section class="route-page"><div class="section-heading"><div><span class="section-kicker">AETHERIA RESEARCH WORKBENCH</span><h1>Research Projects &amp; Reports</h1><p class="route-sub">Create comparative research dossiers from live events with verifiable citations and CSV export.</p></div></div><div class="latest-card" style="padding:14px;margin-bottom:12px;"><div style="display:flex;gap:8px;flex-wrap:wrap;"><input id="resProjTitle" type="text" placeholder="New research project title (e.g. RBI Policy Impact)" style="flex:1;min-width:220px;"><button type="button" class="btn-primary" id="resCreateBtn">Create Project from Top Events</button></div></div><div class="latest-card" id="researchProjList">${loadingRows('Loading research projects...')}</div><div class="latest-card" id="researchReportHost" style="margin-top:12px;" hidden></div></section>`;
+    const loadProjects = async () => {
+      const d = await getJSON(`/api/research/projects?session=${encodeURIComponent(followSession())}`).catch(() => ({ projects: [] }));
+      const projs = d.projects || [];
+      $('researchProjList').innerHTML = projs.length ? projs.map(p => `<div class="latest-item" style="padding:12px;display:flex;justify-content:space-between;align-items:center;gap:8px;border-bottom:1px solid var(--line);"><div><strong>${esc(p.title)}</strong><div style="font-size:12px;color:var(--ink-muted);">${esc(p.scope || 'Comparative event dossier')}</div></div><div style="display:flex;gap:6px;"><button type="button" class="market-mini-btn" data-gen-rep="${esc(p.id)}">Generate Report</button><button type="button" class="market-mini-btn" data-csv-rep="${esc(p.id)}">Export CSV</button></div></div>`).join('') : '<div class="empty-state">No research projects yet.</div>';
+      $('researchProjList').querySelectorAll('[data-gen-rep]').forEach(b => b.addEventListener('click', async () => {
+        const rep = await getJSON(`/api/research/report?session=${encodeURIComponent(followSession())}&project_id=${encodeURIComponent(b.dataset.genRep)}`);
+        const host = $('researchReportHost');
+        host.hidden = false;
+        host.innerHTML = `<div style="padding:14px;"><h3>${esc(rep.title)}</h3><p style="font-size:12px;color:var(--ink-muted);">Generated: ${esc(new Date((rep.generated_at || 0) * 1000).toLocaleString())} · Sources reviewed: ${esc(String(rep.sources_reviewed_count || 0))}</p><p>${esc(rep.uncertainties || '')}</p><ul>${(rep.citations || []).slice(0, 10).map(c => `<li><a href="${esc(c.canonical_url)}" target="_blank" rel="noopener">${esc(c.title)}</a> <small>(${esc(c.source_name || c.domain)})</small></li>`).join('')}</ul></div>`;
+      }));
+      $('researchProjList').querySelectorAll('[data-csv-rep]').forEach(b => b.addEventListener('click', async () => {
+        const rep = await getJSON(`/api/research/report?session=${encodeURIComponent(followSession())}&project_id=${encodeURIComponent(b.dataset.csvRep)}&format=csv`);
+        const blob = new Blob([rep.csv || ''], { type: 'text/csv' });
+        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${b.dataset.csvRep}.csv`; a.click();
+      }));
+    };
+    await loadProjects();
+    $('resCreateBtn')?.addEventListener('click', async () => {
+      const title = ($('resProjTitle')?.value || '').trim() || 'Aetheria Brief Dossier';
+      const ids = (state.bootstrap?.latest || []).slice(0, 5).map(e => e.id).filter(Boolean);
+      await fetch('/api/research/projects', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ session: followSession(), title, scope: 'Top developing events', event_ids: ids }) });
+      await loadProjects();
+    });
+  }
+
+  async function renderGraphPage() {
+    const main = $('mainView');
+    main.innerHTML = `<section class="route-page"><div class="section-heading"><div><span class="section-kicker">AETHERIA WORLD GRAPH</span><h1>Entity &amp; Relationship Explorer</h1><p class="route-sub">Resolve canonical institutions, regions, aliases, and evidence-linked events.</p></div></div><div class="route-search"><input id="graphQueryInput" type="search" placeholder="Search entity or alias (e.g. RBI, Supreme Court, Punjab, ISRO)..." value="RBI"><button type="button" class="btn-primary" id="graphSearchBtn">Explore</button></div><div class="latest-card" id="graphResultHost" style="margin-top:12px;">${loadingRows('Querying World Graph...')}</div></section>`;
+    const runGraph = async () => {
+      const q = ($('graphQueryInput')?.value || '').trim();
+      const d = await getJSON(`/api/graph/entity?q=${encodeURIComponent(q)}`).catch(() => ({}));
+      const host = $('graphResultHost');
+      if (!d.primary_entity && !(d.entities || []).length) {
+        host.innerHTML = '<div class="empty-state">No matching entity found yet in the World Graph. Open stories to index live events or try another query.</div>';
+        return;
+      }
+      const p = d.primary_entity || d.entities[0];
+      host.innerHTML = `<div style="padding:14px;"><h3>${esc(p.canonical_name)} <span class="meta-pill">${esc(p.entity_type)}</span></h3>${(d.aliases || []).length ? `<p style="font-size:12px;color:var(--ink-muted);">Aliases: ${esc(d.aliases.join(', '))}</p>` : ''}<div style="display:flex;flex-wrap:wrap;gap:6px;margin:8px 0;">${(d.relationships || []).map(r => `<span class="meta-pill">${esc(r.source_name || '')} → ${esc(String(r.relation_type || '').replace(/_/g, ' '))} → ${esc(r.target_name || '')}</span>`).join('') || '<span>No relationships recorded yet.</span>'}</div>${(d.events || []).length ? `<h4>Connected Events</h4><ul>${d.events.map(e => `<li><button type="button" class="market-mini-btn" data-open-story="${esc(e.id)}">${esc(e.title)}</button></li>`).join('')}</ul>` : ''}</div>`;
+      host.querySelectorAll('[data-open-story]').forEach(b => b.addEventListener('click', () => openStory(b.dataset.openStory)));
+    };
+    $('graphSearchBtn')?.addEventListener('click', runGraph);
+    await runGraph();
+  }
+
+  async function renderIndiaCoveragePage() {
+    const main = $('mainView');
+    main.innerHTML = `<section class="route-page"><div class="section-heading"><div><span class="section-kicker">INDIA REGIONAL &amp; HYPERLOCAL</span><h1>India Coverage Matrix</h1><p class="route-sub">Measured source health, languages, 7-day volume, and coverage gaps across all 36 States &amp; UTs.</p></div></div><div class="latest-card" id="indiaCovHost">${loadingRows('Computing regional coverage matrix...')}</div></section>`;
+    try {
+      const [cov, sc] = await Promise.all([getJSON('/api/india/coverage'), getJSON('/api/scorecard')]);
+      const card = sc.scorecard || {};
+      const rows = cov.regions || [];
+      $('indiaCovHost').innerHTML = `<div style="padding:14px;"><p style="margin:0 0 10px;"><strong>Covered:</strong> ${esc(String(cov.covered_regions))}/${esc(String(cov.total_states_uts))} States &amp; UTs · <strong>Healthy Sources:</strong> ${esc(String(card.healthy_sources || 0))}/${esc(String(card.enabled_sources || 0))} · <strong>24h Articles:</strong> ${esc(String(card.articles_24h || 0))}</p><div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:12.5px;"><thead><tr style="text-align:left;border-bottom:1px solid var(--line);"><th style="padding:6px;">Region</th><th style="padding:6px;">Type</th><th style="padding:6px;">Sources</th><th style="padding:6px;">7d Articles</th><th style="padding:6px;">Languages</th><th style="padding:6px;">Status</th></tr></thead><tbody>${rows.map(r => `<tr style="border-bottom:1px solid var(--line);"><td style="padding:6px;"><strong>${esc(r.region)}</strong></td><td style="padding:6px;">${esc(r.type)}</td><td style="padding:6px;">${esc(String(r.healthy_sources))}/${esc(String(r.source_count))}</td><td style="padding:6px;">${esc(String(r.recent_articles_7d))}</td><td style="padding:6px;">${esc((r.languages || []).join(', ') || '—')}</td><td style="padding:6px;">${r.coverage_gap ? '<span style="color:var(--red);">Gap</span>' : 'Active'}</td></tr>`).join('')}</tbody></table></div></div>`;
+    } catch { $('indiaCovHost').innerHTML = '<div class="empty-state">Could not load India coverage matrix.</div>'; }
+  }
+
   function renderSearchPage() {
     $('mainView').innerHTML = `<section class="route-page"><div class="section-heading"><div><span class="section-kicker">DISCOVERY</span><h1>Search</h1><p class="route-sub">Search live news, events, entities, Indian states, sources, or market symbols (case-insensitive).</p></div></div><div class="route-search" style="position:relative;"><input id="routeSearchInput" type="search" autocomplete="off" placeholder="Search live news, entities, states or tickers…" value="${esc(state.searchQuery || '')}" aria-label="Search live news"><div class="search-suggestions" id="routeSearchSuggestions" aria-live="polite"></div><button id="routeSearchButton" class="btn-primary" type="button">Search</button></div><div class="search-filters-bar" style="display:flex;flex-wrap:wrap;gap:8px;margin:10px 0;"><select id="searchModeFilter" aria-label="Search mode"><option value="articles">Articles</option><option value="events">Events & Claims</option></select><select id="searchCountryFilter" aria-label="Country filter"><option value="">All Countries</option><option value="IN">India</option><option value="US">United States</option><option value="GB">United Kingdom</option></select><input id="searchStateFilter" type="text" placeholder="Indian State / City (e.g. Delhi, Punjab)" aria-label="State or city filter" style="min-width:190px;"><label style="display:inline-flex;align-items:center;gap:4px;font-size:0.88em;"><input id="searchOfficialOnly" type="checkbox"> Official Sources Only</label></div><div class="latest-card" id="searchResults">${state.searchQuery ? loadingRows('Searching live reporting...') : '<div class="empty-state">Enter a search term.</div>'}</div></section>`;
     $('routeSearchButton').onclick = () => { $('routeSearchSuggestions')?.classList.remove('open'); runRouteSearch(); };
@@ -2399,6 +2498,14 @@
       renderReadPage();
     } else if (state.route === 'Search') {
       renderSearchPage();
+    } else if (state.route === 'Library') {
+      await renderLibraryPage();
+    } else if (state.route === 'Research') {
+      await renderResearchPage();
+    } else if (state.route === 'Graph') {
+      await renderGraphPage();
+    } else if (state.route === 'India Coverage') {
+      await renderIndiaCoveragePage();
     } else {
       await renderArticleRoute(state.route);
     }
