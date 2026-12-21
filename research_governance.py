@@ -83,6 +83,8 @@ def init_governance_tables(con) -> None:
         """
         CREATE TABLE IF NOT EXISTS user_profiles(
           session TEXT PRIMARY KEY,
+          display_name TEXT DEFAULT '',
+          avatar_data_url TEXT DEFAULT '',
           countries_json TEXT DEFAULT '["IN"]',
           states_json TEXT DEFAULT '[]',
           cities_json TEXT DEFAULT '[]',
@@ -180,6 +182,8 @@ def get_user_profile(con, session: str) -> Dict[str, Any]:
     if not row:
         return {
             "session": session,
+            "display_name": "",
+            "avatar_data_url": "",
             "countries": ["IN"],
             "states": [],
             "cities": [],
@@ -197,6 +201,8 @@ def get_user_profile(con, session: str) -> Dict[str, Any]:
     d = dict(row)
     return {
         "session": session,
+        "display_name": str(d.get("display_name") or ""),
+        "avatar_data_url": str(d.get("avatar_data_url") or ""),
         "countries": json.loads(d.get("countries_json") or '["IN"]'),
         "states": json.loads(d.get("states_json") or "[]"),
         "cities": json.loads(d.get("cities_json") or "[]"),
@@ -213,10 +219,29 @@ def get_user_profile(con, session: str) -> Dict[str, Any]:
     }
 
 
+def _sanitize_avatar_data_url(val: Any) -> str:
+    s = str(val or "").strip()
+    if not s:
+        return ""
+    if not s.startswith("data:image/"):
+        return ""
+    head, _, b64 = s.partition(";base64,")
+    fmt = head[len("data:image/"):].lower()
+    if fmt not in ("png", "jpeg", "jpg", "webp", "gif"):
+        return ""
+    if not b64 or len(s) > 260000:
+        return ""
+    return s
+
+
 def save_user_profile(con, session: str, payload: Dict[str, Any]) -> Dict[str, Any]:
     ts = time.time()
     cur = get_user_profile(con, session)
+    avatar_val = _sanitize_avatar_data_url(payload["avatar_data_url"]) if "avatar_data_url" in payload else cur["avatar_data_url"]
+    display_name = str(payload.get("display_name", cur["display_name"]) or "").strip()[:60]
     merged = {
+        "display_name": display_name,
+        "avatar_data_url": avatar_val,
         "countries": payload.get("countries", cur["countries"]),
         "states": payload.get("states", cur["states"]),
         "cities": payload.get("cities", cur["cities"]),
@@ -231,10 +256,11 @@ def save_user_profile(con, session: str, payload: Dict[str, Any]) -> Dict[str, A
         "tracking_enabled": 1 if payload.get("tracking_enabled", cur["tracking_enabled"]) else 0,
     }
     con.execute(
-        """INSERT INTO user_profiles(session, countries_json, states_json, cities_json, topics_json, entities_json,
+        """INSERT INTO user_profiles(session, display_name, avatar_data_url, countries_json, states_json, cities_json, topics_json, entities_json,
              companies_json, industries_json, preferred_language, reading_depth, audio_prefs_json, briefing_schedule, tracking_enabled, updated_at)
-           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
            ON CONFLICT(session) DO UPDATE SET
+             display_name=EXCLUDED.display_name, avatar_data_url=EXCLUDED.avatar_data_url,
              countries_json=EXCLUDED.countries_json, states_json=EXCLUDED.states_json, cities_json=EXCLUDED.cities_json,
              topics_json=EXCLUDED.topics_json, entities_json=EXCLUDED.entities_json, companies_json=EXCLUDED.companies_json,
              industries_json=EXCLUDED.industries_json, preferred_language=EXCLUDED.preferred_language,
@@ -242,6 +268,8 @@ def save_user_profile(con, session: str, payload: Dict[str, Any]) -> Dict[str, A
              briefing_schedule=EXCLUDED.briefing_schedule, tracking_enabled=EXCLUDED.tracking_enabled, updated_at=EXCLUDED.updated_at""",
         (
             session,
+            merged["display_name"],
+            merged["avatar_data_url"],
             json.dumps(merged["countries"]),
             json.dumps(merged["states"]),
             json.dumps(merged["cities"]),

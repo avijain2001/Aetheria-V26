@@ -120,6 +120,22 @@ def test_profile_library_research_and_dpdp_delete():
     con.close()
 
 
+def test_profile_avatar_upload_and_delete():
+    con = _make_conn()
+    sample_img = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    saved = research_governance.save_user_profile(con, "sess_av", {"display_name": "Avinash", "avatar_data_url": sample_img})
+    assert saved["display_name"] == "Avinash"
+    assert saved["avatar_data_url"] == sample_img
+    # Reject non-image data URL
+    bad = research_governance.save_user_profile(con, "sess_av", {"avatar_data_url": "javascript:alert(1)"})
+    assert bad["avatar_data_url"] == ""
+    # Explicit delete clears avatar
+    cleared = research_governance.save_user_profile(con, "sess_av", {"avatar_data_url": ""})
+    assert cleared["avatar_data_url"] == ""
+    assert cleared["display_name"] == "Avinash"
+    con.close()
+
+
 def test_ssrf_guard_blocks_private_and_loopback():
     ok1, _ = research_governance.is_safe_public_url("http://127.0.0.1:8000/admin")
     ok2, _ = research_governance.is_safe_public_url("http://169.254.169.254/latest/meta-data/")

@@ -281,6 +281,7 @@
   function closeAllPopups(except = '') {
     if (except !== 'appearance') closeAppearance();
     if (except !== 'notif') closeNotifDrawer();
+    if (except !== 'profile') closeProfileMenu();
     if (except !== 'search') closeSearchDock();
     if (except !== 'categories') closeCategoryPanels();
     if (except !== 'storyModal' && storyModalOpen()) closeStory();
@@ -4226,8 +4227,149 @@
     }
   }
 
+  function closeProfileMenu() {
+    const menu = $('profileAvatarMenu');
+    if (menu) { menu.classList.remove('open'); menu.setAttribute('aria-hidden', 'true'); }
+    $('userAvatarBtn')?.setAttribute('aria-expanded', 'false');
+  }
+
+  function resizeImageToAvatarDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Could not read image'));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('Invalid image file'));
+        img.onload = () => {
+          const size = 160;
+          const canvas = document.createElement('canvas');
+          canvas.width = size;
+          canvas.height = size;
+          const ctx = canvas.getContext('2d');
+          const minSide = Math.min(img.width, img.height);
+          const sx = Math.max(0, (img.width - minSide) / 2);
+          const sy = Math.max(0, (img.height - minSide) / 2);
+          ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+          resolve(canvas.toDataURL('image/jpeg', 0.86));
+        };
+        img.src = String(reader.result || '');
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function initUserProfile() {
+    const avatarBtn = $('userAvatarBtn');
+    const nameEl = $('userNameText');
+    const menu = $('profileAvatarMenu');
+    const preview = $('profileMenuPreviewAvatar');
+    const nameInput = $('profileMenuNameInput');
+    const fileInput = $('profileAvatarFileInput');
+    const uploadBtn = $('uploadProfilePhotoBtn');
+    const deleteBtn = $('deleteProfilePhotoBtn');
+    const closeBtn = $('closeProfileMenuBtn');
+    if (!avatarBtn || !nameEl) return;
+
+    let profileState = { display_name: nameEl.textContent.trim() || 'Avi', avatar_data_url: '' };
+    try {
+      const cached = JSON.parse(localStorage.getItem('aetheria-user-profile') || 'null');
+      if (cached && typeof cached === 'object') {
+        if (cached.display_name) profileState.display_name = String(cached.display_name);
+        if (typeof cached.avatar_data_url === 'string') profileState.avatar_data_url = cached.avatar_data_url;
+      }
+    } catch (_) {}
+
+    const renderProfileUI = () => {
+      const cleanName = (profileState.display_name || 'Avi').trim() || 'Avi';
+      const initial = cleanName[0].toUpperCase();
+      if (nameEl.textContent.trim() !== cleanName) nameEl.textContent = cleanName;
+      if (nameInput && nameInput.value !== cleanName) nameInput.value = cleanName;
+      const hasPhoto = Boolean(profileState.avatar_data_url);
+      const avatarMarkup = hasPhoto ? `<img src="${esc(profileState.avatar_data_url)}" alt="${esc(cleanName)}">` : esc(initial);
+      avatarBtn.innerHTML = avatarMarkup;
+      if (preview) preview.innerHTML = avatarMarkup;
+      if (deleteBtn) deleteBtn.hidden = !hasPhoto;
+      if (uploadBtn) uploadBtn.textContent = hasPhoto ? 'Change Photo' : 'Add Photo';
+    };
+
+    const persistProfile = async (patch) => {
+      profileState = { ...profileState, ...patch };
+      renderProfileUI();
+      try { localStorage.setItem('aetheria-user-profile', JSON.stringify(profileState)); } catch (_) {}
+      try {
+        await fetch('/api/profile', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+          body: JSON.stringify({
+            session: followSession(),
+            display_name: profileState.display_name,
+            avatar_data_url: profileState.avatar_data_url
+          })
+        });
+      } catch (_) {}
+    };
+
+    renderProfileUI();
+    getJSON(`/api/profile?session=${encodeURIComponent(followSession())}`).then(res => {
+      const p = res?.profile;
+      if (!p) return;
+      const merged = {
+        display_name: p.display_name || profileState.display_name,
+        avatar_data_url: p.updated_at > 0 ? String(p.avatar_data_url || '') : (p.avatar_data_url || profileState.avatar_data_url)
+      };
+      profileState = merged;
+      renderProfileUI();
+      try { localStorage.setItem('aetheria-user-profile', JSON.stringify(profileState)); } catch (_) {}
+    }).catch(() => {});
+
+    avatarBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = !menu?.classList.contains('open');
+      closeAllPopups(willOpen ? 'profile' : '');
+      if (menu) {
+        menu.classList.toggle('open', willOpen);
+        menu.setAttribute('aria-hidden', willOpen ? 'false' : 'true');
+        avatarBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+      }
+    });
+    closeBtn?.addEventListener('click', () => closeProfileMenu());
+    uploadBtn?.addEventListener('click', () => fileInput?.click());
+    fileInput?.addEventListener('change', async () => {
+      const file = fileInput.files?.[0];
+      fileInput.value = '';
+      if (!file) return;
+      try {
+        const dataUrl = await resizeImageToAvatarDataUrl(file);
+        await persistProfile({ avatar_data_url: dataUrl });
+        announceAction('Profile picture updated.');
+      } catch (_) {
+        announceAction('Could not load selected image.', 'error');
+      }
+    });
+    deleteBtn?.addEventListener('click', async () => {
+      await persistProfile({ avatar_data_url: '' });
+      announceAction('Profile picture removed.');
+    });
+    nameInput?.addEventListener('change', () => {
+      const val = (nameInput.value || '').trim().slice(0, 60) || 'Avi';
+      persistProfile({ display_name: val });
+    });
+    nameEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); nameEl.blur(); }
+    });
+    nameEl.addEventListener('blur', () => {
+      const val = (nameEl.textContent || '').trim().slice(0, 60) || 'Avi';
+      persistProfile({ display_name: val });
+    });
+    document.addEventListener('click', (e) => {
+      if (menu?.classList.contains('open') && !menu.contains(e.target) && !avatarBtn.contains(e.target)) {
+        closeProfileMenu();
+      }
+    });
+  }
+
   function init() {
-    initAppearance(); initNavigation(); initPWA(); initNotificationsAndStream();
+    initAppearance(); initUserProfile(); initNavigation(); initPWA(); initNotificationsAndStream();
     try {
       const cached = localStorage.getItem('aetheria-cached-markets');
       if (cached) {

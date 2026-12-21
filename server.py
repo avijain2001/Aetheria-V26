@@ -317,6 +317,8 @@ def init_db():
         ensure_column(con,"sources","city","TEXT")
         ensure_column(con,"sources","state_name","TEXT")
         ensure_column(con,"sources","consecutive_failures","INTEGER DEFAULT 0")
+        ensure_column(con,"user_profiles","display_name","TEXT DEFAULT ''")
+        ensure_column(con,"user_profiles","avatar_data_url","TEXT DEFAULT ''")
         ensure_column(con,"sources","last_http_status","INTEGER DEFAULT 0")
         ensure_column(con,"sources","next_attempt_at","REAL DEFAULT 0")
         ensure_column(con,"sources","error_class","TEXT DEFAULT ''")

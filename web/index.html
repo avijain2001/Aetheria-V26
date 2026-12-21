@@ -820,7 +820,19 @@ body[data-mode="light"] .brand-mark svg { color: var(--bg); }
   width: 28px; height: 28px; border-radius: 50%;
   background: var(--line-strong); display: grid; place-items: center;
   font-size: 11px; font-weight: 800; color: var(--ink);
+  border: 0; padding: 0; overflow: hidden; cursor: pointer; flex-shrink: 0;
 }
+.user-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.profile-avatar-menu { width: min(300px, calc(100vw - 24px)); padding: 14px; }
+.profile-menu-preview {
+  display: flex; align-items: center; gap: 12px; margin-bottom: 12px;
+}
+.profile-menu-avatar {
+  width: 52px; height: 52px; border-radius: 50%; background: var(--line-strong);
+  display: grid; place-items: center; font-size: 18px; font-weight: 800;
+  color: var(--ink); overflow: hidden; flex-shrink: 0; border: 1px solid var(--line);
+}
+.profile-menu-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .user-name {
   font-size: 11px; font-weight: 600; color: var(--ink);
   outline: none; min-width: 40px;
@@ -6097,9 +6109,30 @@ body[data-font="serif"] .latest-main, body[data-font="serif"] .notif-card {
       <button class="action-btn" id="themeBtn" aria-label="Appearance">☼</button>
       
       <!-- User Profile (Customizable) -->
-      <div class="user-profile">
-        <div class="user-avatar">A</div>
-        <div class="user-name" contenteditable="true" spellcheck="false">Avi</div>
+      <div class="user-profile" id="userProfileWrap" style="position:relative;">
+        <button type="button" class="user-avatar" id="userAvatarBtn" aria-label="Edit profile picture and name" aria-expanded="false" title="Profile &amp; photo">A</button>
+        <div class="user-name" id="userNameText" contenteditable="true" spellcheck="false" aria-label="User display name">Avi</div>
+        <input type="file" id="profileAvatarFileInput" accept="image/*" hidden>
+        <div class="panel-modal profile-avatar-menu" id="profileAvatarMenu" role="dialog" aria-label="Profile picture and name settings" aria-hidden="true">
+          <div class="panel-top" style="margin-bottom:10px;">
+            <div>
+              <span class="panel-kicker">PROFILE</span>
+              <h3 style="font-size:18px;">Photo &amp; Name</h3>
+            </div>
+            <button type="button" class="panel-close" id="closeProfileMenuBtn" aria-label="Close profile menu">×</button>
+          </div>
+          <div class="profile-menu-preview">
+            <div class="profile-menu-avatar" id="profileMenuPreviewAvatar">A</div>
+            <div style="flex:1;min-width:0;">
+              <label for="profileMenuNameInput" style="display:block;font-size:11px;color:var(--ink-muted);margin-bottom:4px;">Display Name</label>
+              <input type="text" id="profileMenuNameInput" maxlength="60" placeholder="Your name" style="width:100%;box-sizing:border-box;padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-size:13px;">
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="priority-alert-btn" id="uploadProfilePhotoBtn" style="flex:1;">Add / Change Photo</button>
+            <button type="button" class="market-mini-btn" id="deleteProfilePhotoBtn" hidden style="color:var(--red);">Delete Photo</button>
+          </div>
+        </div>
       </div>
 
       <!-- APPEARANCE & READING COMFORT BACKDROP & PANEL -->
@@ -6387,6 +6420,6 @@ body[data-font="serif"] .latest-main, body[data-font="serif"] .notif-card {
   <div class="audio-player-progress"><div id="audioBarFill"></div></div>
 </div>
 
-<script src="/app.js?v=34.0" defer></script>
+<script src="/app.js?v=35.0" defer></script>
 </body>
 </html>
