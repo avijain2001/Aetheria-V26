@@ -322,6 +322,11 @@ def init_db():
         ensure_column(con,"events","latest_article_id","TEXT")
         ensure_column(con,"events","latest_article_pub","REAL DEFAULT 0")
         try:
+            con.execute("CREATE INDEX IF NOT EXISTS idx_articles_published ON articles(published)")
+        except Exception:
+            try: con.rollback()
+            except Exception: pass
+        try:
             con.execute("CREATE VIRTUAL TABLE IF NOT EXISTS event_fts USING fts5(event_id UNINDEXED,title,summary,topic,entities,locations,domains,article_titles)")
         except Exception:
             pass
@@ -1075,18 +1080,20 @@ def catalog_loop():
 
 
 def sync_sources():
-    rows=load_source_config(); t=now(); ids=[]
+    rows=load_source_config(); t=now(); ids=[]; batch=[]
+    for s in rows:
+        sid=stable_id("src",canonical_url(s["url"])); ids.append(sid)
+        max_items=s.get("max_items")
+        max_items=int(max_items) if isinstance(max_items,(int,float,str)) and str(max_items).strip() else None
+        batch.append((sid,s["name"],s.get("provider",s["name"]),canonical_url(s["url"]),s.get("topic","World"),s.get("tier","publisher"),s.get("format","rss"),int(s.get("interval_sec",120)),max_items,1,s.get("language","en"),s.get("country","") or ("IN" if s.get("region")=="IN" else ""),s.get("discovered_from",""),s.get("region",""),s.get("city",""),s.get("state_name",s.get("state","")),t,t))
     with DB_LOCK:
         con=db()
-        for s in rows:
-            sid=stable_id("src",canonical_url(s["url"])); ids.append(sid)
-            max_items=s.get("max_items")
-            max_items=int(max_items) if isinstance(max_items,(int,float,str)) and str(max_items).strip() else None
-            con.execute("""INSERT INTO sources(id,name,provider,url,topic,tier,format,interval_sec,max_items,enabled,language,country,discovered_from,region,city,state_name,created_at,updated_at)
+        if batch:
+            con.executemany("""INSERT INTO sources(id,name,provider,url,topic,tier,format,interval_sec,max_items,enabled,language,country,discovered_from,region,city,state_name,created_at,updated_at)
                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,provider=excluded.provider,topic=excluded.topic,
                 tier=excluded.tier,format=excluded.format,interval_sec=excluded.interval_sec,max_items=excluded.max_items,language=excluded.language,country=excluded.country,
                 discovered_from=excluded.discovered_from,region=excluded.region,city=excluded.city,state_name=excluded.state_name,enabled=1,updated_at=excluded.updated_at""",
-                (sid,s["name"],s.get("provider",s["name"]),canonical_url(s["url"]),s.get("topic","World"),s.get("tier","publisher"),s.get("format","rss"),int(s.get("interval_sec",120)),max_items,1,s.get("language","en"),s.get("country","") or ("IN" if s.get("region")=="IN" else ""),s.get("discovered_from",""),s.get("region",""),s.get("city",""),s.get("state_name",s.get("state","")),t,t))
+                batch)
         if ids:
             marks=",".join("?" for _ in ids); con.execute(f"UPDATE sources SET enabled=0 WHERE id NOT IN ({marks})",ids)
         con.commit(); con.close()
