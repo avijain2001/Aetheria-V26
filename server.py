@@ -27,6 +27,7 @@ from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from db_adapter import get_db, UniversalRow
 import push_service
+import llm_service
 
 # AETHERIA CORE V22.2 — WORLD UNDERSTOOD / INDIA-FIRST INTELLIGENCE
 # Principles:
@@ -45,8 +46,9 @@ DATA_DIR = Path(os.environ.get("AETHERIA_DATA_DIR", str(BASE_DIR / "data"))).exp
 DB_FILE = Path(os.environ.get("AETHERIA_DB", str(DATA_DIR / "aetheria.db"))).expanduser()
 HOST = os.environ.get("AETHERIA_HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", os.environ.get("AETHERIA_PORT", "8000")))
-VERSION = "V23.1"
-USER_AGENT = os.environ.get("AETHERIA_USER_AGENT", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Aetheria/23.1 world-intelligence")
+VERSION = "V26.0"
+_PUSH_TEST_RATE = {}
+USER_AGENT = os.environ.get("AETHERIA_USER_AGENT", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Aetheria/26.0 world-intelligence")
 SCAN_SECONDS = float(os.environ.get("AETHERIA_SCAN_SECONDS", "2.0"))
 SNAPSHOT_SECONDS = float(os.environ.get("AETHERIA_SNAPSHOT_SECONDS", "2.0"))
 LEARNING_SECONDS = int(os.environ.get("AETHERIA_LEARNING_SECONDS", "300"))
@@ -3079,30 +3081,15 @@ def local_ai_analysis(con,eid,evidence=None,event_override=None):
     why_it_matters = "\n".join(implications)
 
     uncertainty_items = []
-    if is_protest_or_civic:
-        uncertainty_items.append("• Number of detentions: Police have not released an official count of how many people were taken into custody or where they are held.")
-        uncertainty_items.append("• Legal charges: It is still unclear whether protesters will face formal criminal charges or be let go after preventive detention.")
-        uncertainty_items.append("• Conflicting accounts: Police say the gathering lacked permission, while organizers maintain it was a peaceful demonstration.")
-    elif is_market:
-        uncertainty_items.append("• Final financial numbers: Full transaction valuations, pricing, and revenue impact have not yet been formally disclosed.")
-        uncertainty_items.append("• Regulatory approvals: Clearances from market watchdogs and stock exchanges are still pending.")
-        uncertainty_items.append("• Timeline: Companies have not given a firm date for when the next phase will be completed.")
-    elif is_court:
-        uncertainty_items.append("• Full written order: The court registry has not yet uploaded the detailed, signed judgment.")
-        uncertainty_items.append("• Appeal plans: It is not yet known whether parties will immediately challenge the ruling in a higher court.")
-    elif geo_rel >= 0.45 or any(w in text_corpus for w in ["military", "strike", "border", "missile", "troops"]):
-        uncertainty_items.append("• Confirmed casualties: Independent observers have not yet verified conflicting reports from both sides.")
-        uncertainty_items.append("• Diplomatic breakthrough: Talks remain tentative with no official ceasefire or formal accord agreed.")
-    elif any(w in text_corpus for w in ["flood", "cyclone", "fire", "crash", "accident", "earthquake"]):
-        uncertainty_items.append("• Extent of damage: Casualty and damage figures remain preliminary as relief teams work on the ground.")
-        uncertainty_items.append("• Cause of the incident: Official safety investigators have not yet published their preliminary findings.")
-    elif evidence.get("verification_state") == "DISPUTED":
-        uncertainty_items.append("• Disputed versions: Involved parties give contrasting accounts of what happened; an official inquiry is pending.")
+    if evidence.get("conflicts"):
+        c0 = evidence["conflicts"][0]
+        uncertainty_items.append(f"• Conflicting reporting detected between {c0.get('sources', 'multiple outlets')}: \"{c0.get('a', '')}\" vs. \"{c0.get('b', '')}\".")
+    if evidence.get("verification_state") == "DISPUTED":
+        uncertainty_items.append("• Disputed claims: Independent official confirmation is not yet established across retrieved sources.")
     elif evidence.get("independent_sources", 0) < 2:
-        uncertainty_items.append("• Initial report: Awaiting corroboration from other independent newsrooms and an official briefing.")
-    else:
-        uncertainty_items.append("• Official statement: Authorities have not yet held a formal press briefing to clarify the sequence of events.")
-        uncertainty_items.append("• Next steps: What happens next depends on how officials respond in the coming hours.")
+        uncertainty_items.append("• Single-source / early report: Corroboration from additional independent newsrooms or primary records is pending.")
+    if not uncertainty_items:
+        uncertainty_items.append("• Ongoing verification: Additional primary details and follow-up developments are being monitored across retrieved sources.")
     what_remains_uncertain = "\n".join(uncertainty_items)
 
     actors = extract_entities(primary_title)[:5]
@@ -3132,11 +3119,11 @@ def local_ai_analysis(con,eid,evidence=None,event_override=None):
         imp_level = "Routine Topical Development"
 
     if is_india and (soc_rel >= 0.35 or is_protest_or_civic):
-        imp_classification = "National Governance & Civic Order"
-        executive_assessment = f"Rated {imp_score}/100 ({imp_tier}: {imp_level}) because multiple national newsrooms confirm a direct standoff between police and elected leaders in the capital, carrying immediate political and civil rights fallout."
+        imp_classification = "National Governance & Civic Affairs"
+        executive_assessment = f"Rated {imp_score}/100 ({imp_tier}: {imp_level}) based on {evidence.get('independent_sources', 1)} independent source(s) covering civic and governance developments."
     elif is_india and is_market:
         imp_classification = "Domestic Markets & Economic Transmission"
-        executive_assessment = f"Rated {imp_score}/100 reflecting major business and market developments confirmed across financial desks, with potential ripple effects on sector trading and regulatory policy."
+        executive_assessment = f"Rated {imp_score}/100 ({imp_tier}: {imp_level}) based on {evidence.get('independent_sources', 1)} independent financial/news source(s)."
     elif is_india and is_court:
         imp_classification = "Judicial Precedent & Constitutional Law"
         executive_assessment = f"Rated {imp_score}/100 reflecting significant court proceedings confirmed by legal desks, carrying nationwide legal and administrative impact."
@@ -5122,6 +5109,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type","application/json; charset=utf-8")
         self.send_header("Cache-Control","no-store")
+        self.send_header("X-Content-Type-Options","nosniff")
+        self.send_header("X-Frame-Options","SAMEORIGIN")
+        self.send_header("Referrer-Policy","strict-origin-when-cross-origin")
         if use_gzip:
             self.send_header("Content-Encoding","gzip")
         self.send_header("Content-Length",str(len(body)))
@@ -5147,6 +5137,28 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:
                 import traceback; traceback.print_exc()
                 self.send_json(500,{"ok":False,"error":str(exc)}); return
+        if path=="/api/ai/ask":
+            try:
+                n=int(self.headers.get("Content-Length","0"))
+                data=json.loads(self.rfile.read(n) or b"{}")
+                eid=str(data.get("event_id") or "").strip()
+                q=str(data.get("question") or "").strip()
+                if not eid or not q:
+                    self.send_json(400, {"ok": False, "error": "event_id and question are required"}); return
+                con=db_read()
+                try:
+                    ev_row=con.execute("SELECT * FROM events WHERE id=?", (eid,)).fetchone()
+                    if not ev_row:
+                        self.send_json(404, {"ok": False, "error": "Event not found"}); return
+                    ev_dict=dict(ev_row)
+                    ev_evidence=evidence_for_event(con, eid)
+                    arts=[dict(r) for r in con.execute("SELECT a.id,a.title,a.domain,a.description,a.published,s.name source_name FROM event_articles ea JOIN articles a ON a.id=ea.article_id LEFT JOIN sources s ON s.id=a.source_id WHERE ea.event_id=? ORDER BY COALESCE(a.published,a.fetched) DESC LIMIT 10", (eid,)).fetchall()]
+                finally:
+                    con.close()
+                res=llm_service.answer_event_question(q, ev_dict, arts, ev_evidence)
+                self.send_json(200, res); return
+            except Exception as exc:
+                self.send_json(500, {"ok": False, "error": str(exc)}); return
         if path=="/api/telemetry":
             try:
                 n=int(self.headers.get("Content-Length","0")); data=json.loads(self.rfile.read(n) or b"{}");
@@ -5228,21 +5240,38 @@ class Handler(BaseHTTPRequestHandler):
                 data=json.loads(self.rfile.read(n) or b"{}")
                 sub=data.get("subscription") or {}
                 ep=str(sub.get("endpoint") or "").strip()
-                if not ep and data.get("deviceId"):
-                    dev_id=str(data.get("deviceId") or "").strip()
-                    sess=str(data.get("session") or "").strip()
-                    with DB_LOCK:
-                        con=db()
-                        try:
+                dev_id=str(data.get("deviceId") or "").strip()
+                sess=str(data.get("session") or "").strip()
+                if not sess:
+                    self.send_json(400, {"ok": False, "error": "session is required"}); return
+                rl_key = f"push_test:{sess}"
+                now_ts = now()
+                recent = [t for t in _PUSH_TEST_RATE.get(rl_key, []) if (now_ts - t) < 300]
+                if len(recent) >= 5:
+                    self.send_json(429, {"ok": False, "error": "Too many test alerts; please wait a few minutes"}); return
+                with DB_LOCK:
+                    con=db()
+                    try:
+                        if ep:
                             row=con.execute(
-                                "SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE device_id=? AND (?='' OR session=?)",
-                                (dev_id, sess, sess),
+                                "SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE endpoint=? AND session=?",
+                                (ep, sess),
                             ).fetchone()
-                        finally:
-                            con.close()
-                    if row:
-                        ep=str(row["endpoint"] or "").strip()
-                        sub={"endpoint": ep, "keys": {"p256dh": row["p256dh"], "auth": row["auth"]}}
+                        elif dev_id:
+                            row=con.execute(
+                                "SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE device_id=? AND session=?",
+                                (dev_id, sess),
+                            ).fetchone()
+                        else:
+                            row=None
+                    finally:
+                        con.close()
+                if not row:
+                    self.send_json(403, {"ok": False, "error": "Registered push subscription for this session not found"}); return
+                ep=str(row["endpoint"] or "").strip()
+                sub={"endpoint": ep, "keys": {"p256dh": row["p256dh"], "auth": row["auth"]}}
+                recent.append(now_ts)
+                _PUSH_TEST_RATE[rl_key] = recent
                 if not ep:
                     self.send_json(400, {"ok": False, "error": "subscription required"}); return
                 now_ts = now()

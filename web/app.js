@@ -397,16 +397,48 @@
     return bar;
   }
 
+  function splitSpeechChunks(text) {
+    const clean = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!clean) return [];
+    const sentences = clean.split(/(?<=[.!?।])\s+/).filter(Boolean);
+    const chunks = [];
+    let cur = '';
+    for (const s of sentences) {
+      if ((cur + ' ' + s).trim().length > 260 && cur) {
+        chunks.push(cur.trim());
+        cur = s;
+      } else {
+        cur = cur ? `${cur} ${s}` : s;
+      }
+    }
+    if (cur.trim()) chunks.push(cur.trim());
+    return chunks.length ? chunks : [clean];
+  }
+
+  function pickPreferredVoice(text) {
+    try {
+      const voices = window.speechSynthesis?.getVoices?.() || [];
+      if (!voices.length) return null;
+      const isHindi = /[\u0900-\u097F]/.test(text);
+      if (isHindi) {
+        return voices.find(v => /^hi[-_]?IN/i.test(v.lang)) || voices.find(v => /^hi/i.test(v.lang)) || null;
+      }
+      return voices.find(v => /^en[-_]?IN/i.test(v.lang)) || voices.find(v => /^en/i.test(v.lang)) || null;
+    } catch (_) { return null; }
+  }
+
   function toggleSpeech(text, btn, title = 'Aetheria Audio', idleLabel = 'Listen') {
     const wasPlaying = btn?.classList.contains('playing');
     stopSpeech();
     if (wasPlaying || !text) return;
-    const clean = String(text).slice(0, 1600);
+    const clean = String(text).trim();
+    const chunks = splitSpeechChunks(clean);
+    if (!chunks.length) return;
     const rate = audioState.rate || 1;
     audioState.text = clean;
     audioState.title = title;
     audioState.paused = false;
-    audioState.progress = 5;
+    audioState.progress = Math.max(5, Math.round((1 / chunks.length) * 100));
     const bar = ensureAudioBar();
     bar.hidden = false;
     const tEl = $('audioBarTitle');
@@ -417,28 +449,57 @@
       btn.classList.add('playing');
       btn.innerHTML = `${AUDIO_SVG_STOP}<span>Stop</span>`;
     }
-    const estMs = Math.max(4000, (clean.split(/\s+/).length / (2.5 * rate)) * 1000);
-    const started = Date.now();
-    audioState.timer = setInterval(() => {
-      if (!audioState.paused) {
-        audioState.progress = Math.min(100, ((Date.now() - started) / estMs) * 100);
-        updateAudioBarUI();
-        if (audioState.progress >= 100) stopSpeech();
-      }
-    }, 300);
     try {
-      if ('speechSynthesis' in window && typeof SpeechSynthesisUtterance === 'function') {
-        const utter = new SpeechSynthesisUtterance(clean);
-        utter.rate = rate;
-        utter.onend = () => {
-          if (Date.now() - started > 1500) stopSpeech();
-        };
-        utter.onerror = (ev) => {
-          if (ev?.error === 'canceled' || ev?.error === 'interrupted') return;
-        };
-        window.speechSynthesis.speak(utter);
+      if ('mediaSession' in navigator && typeof MediaMetadata === 'function') {
+        navigator.mediaSession.metadata = new MediaMetadata({ title, artist: 'Aetheria Intelligence' });
+        navigator.mediaSession.setActionHandler('pause', () => $('audioBarPauseBtn')?.click());
+        navigator.mediaSession.setActionHandler('play', () => $('audioBarPauseBtn')?.click());
+        navigator.mediaSession.setActionHandler('stop', () => stopSpeech());
       }
     } catch (_) {}
+
+    let idx = 0;
+    let spokeViaNative = false;
+    const speakNext = () => {
+      if (idx >= chunks.length || audioState.text !== clean) {
+        stopSpeech();
+        return;
+      }
+      audioState.progress = Math.min(100, Math.round(((idx + 1) / chunks.length) * 100));
+      updateAudioBarUI();
+      try {
+        if ('speechSynthesis' in window && typeof SpeechSynthesisUtterance === 'function') {
+          const chunkText = chunks[idx];
+          const utter = new SpeechSynthesisUtterance(chunkText);
+          utter.rate = rate;
+          const v = pickPreferredVoice(chunkText);
+          if (v) utter.voice = v;
+          const chunkStart = Date.now();
+          utter.onend = () => {
+            if (Date.now() - chunkStart > 400) {
+              spokeViaNative = true;
+              idx += 1;
+              speakNext();
+            }
+          };
+          utter.onerror = (ev) => {
+            if (ev?.error === 'canceled' || ev?.error === 'interrupted') return;
+          };
+          window.speechSynthesis.speak(utter);
+        }
+      } catch (_) {}
+    };
+    speakNext();
+    const fallbackMs = Math.max(5000, (clean.split(/\s+/).length / (2.5 * rate)) * 1000);
+    const started = Date.now();
+    audioState.timer = setInterval(() => {
+      if (!audioState.paused && !spokeViaNative) {
+        const pct = Math.min(100, ((Date.now() - started) / fallbackMs) * 100);
+        audioState.progress = Math.max(audioState.progress, pct);
+        updateAudioBarUI();
+        if (pct >= 100) stopSpeech();
+      }
+    }, 400);
   }
 
   function getReadingHistory() {
@@ -1024,20 +1085,33 @@
         const audioScript = `${e.title || ''}. ${digestText || ''}. ${whatHappened || ''}`;
         toggleSpeech(audioScript, ev.currentTarget, e.title || 'Story Audio', 'Listen');
       });
-      const answerStoryQ = (qRaw) => {
+      const answerStoryQ = async (qRaw) => {
         const q = String(qRaw || '').trim();
         const ansBox = $('storyAssistantAnswer');
         if (!q || !ansBox) return;
+        ansBox.innerHTML = 'Analyzing retrieved evidence…';
+        ansBox.hidden = false;
+        try {
+          const apiRes = await fetch('/api/ai/ask', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+            body: JSON.stringify({ event_id: eid, question: q })
+          }).then(r => r.json());
+          if (apiRes?.ok && apiRes?.ai_mode === 'llm' && apiRes?.answer) {
+            ansBox.innerHTML = `<strong>Aetheria AI Analysis:</strong><div>${esc(apiRes.answer)}</div><div style="margin-top:6px;font-size:11px;color:var(--ink-muted)">Sources: ${esc((apiRes.sources || []).join(', ') || sourceNamesList)}</div>`;
+            return;
+          }
+        } catch (_) {}
         const ql = q.toLowerCase();
         const lines = [];
         if (ql.includes('30s') || ql.includes('summary') || ql.includes('brief')) {
-          lines.push(`<strong>30-Second Brief:</strong> ${esc(digestText)}`);
+          lines.push(`<strong>30-Second Grounded Brief:</strong> ${esc(digestText)}`);
         } else if (ql.includes('change') || ql.includes('latest') || ql.includes('update')) {
           lines.push(`<strong>Latest Update:</strong> ${esc(e.what_changed || updatedText || whatHappened)}`);
         } else if (ql.includes('perspective') || ql.includes('uncertain') || ql.includes('conflict') || ql.includes('gap')) {
           lines.push(`<strong>Uncertainties &amp; Perspectives:</strong> ${esc(whatRemainsUncertain || ai.cross_desk_consensus || 'Cross-desk reporting is ongoing; verify original sources below.')}`);
         } else if (ql.includes('future') || ql.includes('outlook') || ql.includes('implication') || ql.includes('why')) {
-          lines.push(`<strong>Analysis &amp; Outlook (Not Confirmed Fact):</strong> ${esc(whyItMatters)}`);
+          lines.push(`<strong>Grounded Context (Not a Forecast):</strong> ${esc(whyItMatters)}`);
         } else {
           const facts = Array.isArray(ai.key_facts) ? ai.key_facts.filter(kf => String(kf.fact || '').toLowerCase().split(/\s+/).some(w => w.length > 3 && ql.includes(w))) : [];
           lines.push(`<strong>Verified Context:</strong> ${esc(facts[0]?.fact || digestText || whatHappened)}`);
@@ -1045,7 +1119,6 @@
         }
         lines.push(`<div style="margin-top:6px;font-size:11px;color:var(--ink-muted)">Sources: ${esc(sourceNamesList)}</div>`);
         ansBox.innerHTML = lines.join('');
-        ansBox.hidden = false;
       };
       content?.querySelectorAll('[data-story-ask]').forEach(b => b.addEventListener('click', () => answerStoryQ(b.dataset.storyAsk)));
       $('storyAssistantForm')?.addEventListener('submit', (ev) => {
@@ -3060,10 +3133,9 @@
 
   async function sendTestPriorityAlert(deviceIdOverride) {
     try {
-      const payload = {};
+      const payload = { session: followSession() };
       if (deviceIdOverride && typeof deviceIdOverride === 'string') {
         payload.deviceId = deviceIdOverride;
-        payload.session = followSession();
       } else {
         const reg = state.swReg || await navigator.serviceWorker.ready;
         let sub = await reg.pushManager.getSubscription();

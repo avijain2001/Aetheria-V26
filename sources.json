@@ -810,6 +810,50 @@
     "max_items": 120
   },
   {
+    "name": "RBI Press Releases",
+    "provider": "Reserve Bank of India",
+    "topic": "Markets",
+    "country": "IN",
+    "region": "IN",
+    "url": "https://www.rbi.org.in/pressreleases_rss.xml",
+    "tier": "official",
+    "interval_sec": 300,
+    "max_items": 80
+  },
+  {
+    "name": "RBI Notifications",
+    "provider": "Reserve Bank of India",
+    "topic": "Business",
+    "country": "IN",
+    "region": "IN",
+    "url": "https://www.rbi.org.in/notifications_rss.xml",
+    "tier": "official",
+    "interval_sec": 600,
+    "max_items": 80
+  },
+  {
+    "name": "SEBI Official Releases",
+    "provider": "Securities and Exchange Board of India",
+    "topic": "Markets",
+    "country": "IN",
+    "region": "IN",
+    "url": "https://www.sebi.gov.in/sebirss.xml",
+    "tier": "official",
+    "interval_sec": 600,
+    "max_items": 80
+  },
+  {
+    "name": "UPSC Official Announcements",
+    "provider": "Union Public Service Commission",
+    "topic": "India",
+    "country": "IN",
+    "region": "IN",
+    "url": "https://upsc.gov.in/rss.xml",
+    "tier": "official",
+    "interval_sec": 900,
+    "max_items": 60
+  },
+  {
     "name": "GDELT Hindi India Discovery",
     "provider": "GDELT",
     "topic": "India",

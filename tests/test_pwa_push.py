@@ -185,6 +185,23 @@ def test_push_quiet_hours_helper():
     assert push_service._in_quiet_hours({"enabled": True, "start": "00:00", "end": "23:59"}) is True
 
 
+def test_llm_service_honest_fallback_and_no_fabricated_templates():
+    import llm_service
+    res = llm_service.answer_event_question(
+        "What happened?",
+        {"title": "RBI keeps repo rate unchanged at 6.5%", "topic": "Markets"},
+        [{"source_name": "RBI Press Releases", "title": "MPC holds policy repo rate", "description": "Unanimous decision."}],
+        {"verification_state": "CONFIRMED", "independent_sources": 2},
+    )
+    assert res["ok"] is True
+    assert res["ai_mode"] in ("llm", "deterministic_fallback")
+    assert "RBI Press Releases" in res["sources"]
+
+    server_text = (ROOT / "server.py").read_text(encoding="utf-8")
+    assert "direct standoff between police and elected leaders in the capital" not in server_text
+    assert "Police say the gathering lacked permission" not in server_text
+
+
 def test_postgres_sql_safety_and_diagnostics_fields():
     src = (ROOT / "server.py").read_text(encoding="utf-8")
     assert "MAX(0.0," not in src

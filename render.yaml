@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: aetheria
+    name: aetheria-v26
     env: python
     region: oregon
     plan: free
@@ -11,4 +11,16 @@ services:
       - key: PYTHONUNBUFFERED
         value: "1"
       - key: DATABASE_URL
+        sync: false
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
+      - key: VAPID_SUBJECT
+        sync: false
+      - key: AETHERIA_LLM_PROVIDER
+        sync: false
+      - key: AETHERIA_LLM_MODEL
+        sync: false
+      - key: AETHERIA_LLM_API_KEY
         sync: false
