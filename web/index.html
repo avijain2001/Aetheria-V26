@@ -309,15 +309,23 @@ html[data-theme="electric-editorial"] body {
   --red: #FF796D;
   --citrus: #D7F45B;
   --citrus-ink: #17172A;
-  --teal: #0D7A72;
-  --tangerine: #D9601A;
-  --orchid: #7C3AED;
-}
-html[data-theme="electric-editorial"][data-mode="dark"],
-html[data-theme="electric-editorial"][data-resolved-mode="dark"] {
   --teal: #2DD4BF;
   --tangerine: #FB923C;
   --orchid: #C084FC;
+  --sky: #60B5FF;
+  --magenta: #F472B6;
+  --emerald: #34D399;
+}
+body[data-theme="electric-editorial"][data-mode="dark"],
+html[data-theme="electric-editorial"][data-mode="dark"] body,
+body[data-theme="electric-editorial"][data-resolved-mode="dark"],
+html[data-theme="electric-editorial"][data-resolved-mode="dark"] body {
+  --teal: #2DD4BF;
+  --tangerine: #FB923C;
+  --orchid: #C084FC;
+  --sky: #60B5FF;
+  --magenta: #F472B6;
+  --emerald: #34D399;
 }
 
 /* =========================================================
@@ -4745,12 +4753,20 @@ html[data-theme="electric-editorial"][data-resolved-mode="light"] body {
   --teal: #0D7A72;
   --tangerine: #D9601A;
   --orchid: #7C3AED;
+  --sky: #168BFF;
+  --magenta: #C0268B;
+  --emerald: #16865B;
 }
-html[data-theme="electric-editorial"][data-mode="dark"],
-html[data-theme="electric-editorial"][data-resolved-mode="dark"] {
+body[data-theme="electric-editorial"][data-mode="dark"],
+html[data-theme="electric-editorial"][data-mode="dark"] body,
+body[data-theme="electric-editorial"][data-resolved-mode="dark"],
+html[data-theme="electric-editorial"][data-resolved-mode="dark"] body {
   --teal: #2DD4BF;
   --tangerine: #FB923C;
   --orchid: #C084FC;
+  --sky: #60B5FF;
+  --magenta: #F472B6;
+  --emerald: #34D399;
 }
 
 /* Electric Editorial 2.0: Modern Indian Broadsheet × Global Intelligence Journal */
@@ -4853,15 +4869,67 @@ html[data-theme="electric-editorial"] .notif-card.breaking.unread {
   border-left-color: var(--coral) !important;
 }
 html[data-theme="electric-editorial"] .desk-pill-india,
-html[data-theme="electric-editorial"] .market-pulse .pos {
+html[data-theme="electric-editorial"] .market-pulse .pos,
+html[data-theme="electric-editorial"] .delta.up,
+html[data-theme="electric-editorial"] .read-india-badge {
   color: var(--teal) !important;
 }
+html[data-theme="electric-editorial"] .read-verification-badge.confirmed,
+html[data-theme="electric-editorial"] .market-badge-live {
+  color: var(--emerald, var(--teal)) !important;
+  border-color: color-mix(in srgb, var(--emerald, var(--teal)) 36%, transparent) !important;
+}
 html[data-theme="electric-editorial"] .latest-card .tag,
-html[data-theme="electric-editorial"] .notif-brief-num {
+html[data-theme="electric-editorial"] .notif-brief-num,
+html[data-theme="electric-editorial"] .dev-time {
   color: var(--tangerine, var(--accent)) !important;
 }
-html[data-theme="electric-editorial"] .notif-briefing-card strong {
+html[data-theme="electric-editorial"] .notif-briefing-card strong,
+html[data-theme="electric-editorial"] .read-ai-box strong {
   color: var(--orchid, var(--accent)) !important;
+}
+html[data-theme="electric-editorial"] .developing-card {
+  border-top: 4px solid var(--coral) !important;
+}
+html[data-theme="electric-editorial"] .info-card:nth-child(1) {
+  border-top: 3px solid var(--teal) !important;
+}
+html[data-theme="electric-editorial"] .info-card:nth-child(2) {
+  border-top: 3px solid var(--coral) !important;
+}
+html[data-theme="electric-editorial"] .info-card:nth-child(3) {
+  border-top: 3px solid var(--sky, var(--accent)) !important;
+}
+html[data-theme="electric-editorial"] .info-card:nth-child(4) {
+  border-top: 3px solid var(--orchid, var(--accent)) !important;
+}
+html[data-theme="electric-editorial"] .changed-card {
+  border-left: 4px solid var(--tangerine, var(--coral)) !important;
+}
+html[data-theme="electric-editorial"] .latest-row.featured {
+  border-left: 4px solid var(--sky, var(--accent)) !important;
+  padding-left: 12px !important;
+}
+html[data-theme="electric-editorial"] .topic-chip.active,
+html[data-theme="electric-editorial"] .notif-filter-btn.active,
+html[data-theme="electric-editorial"] .notif-brief-lens.active,
+html[data-theme="electric-editorial"] .market-tab.active {
+  background: var(--accent) !important;
+  color: #FFFFFF !important;
+  border-color: var(--accent) !important;
+}
+html[data-theme="electric-editorial"] .audio-bar {
+  border-color: var(--accent) !important;
+}
+html[data-theme="electric-editorial"] .audio-progress-fill {
+  background: linear-gradient(90deg, var(--accent), var(--coral), var(--magenta, var(--orchid))) !important;
+}
+html[data-theme="electric-editorial"] .story-modal-card {
+  border-top: 4px solid var(--accent) !important;
+}
+html[data-theme="electric-editorial"] .market-pulse .neg,
+html[data-theme="electric-editorial"] .delta.down {
+  color: var(--coral) !important;
 }
 
 .sw-slate { background: linear-gradient(135deg, #1a1d22 50%, #38bdf8 50%) !important; border: 2px solid #0284c7 !important; }

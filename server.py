@@ -1524,6 +1524,8 @@ def fetch_source(source):
         else:
             mult = min(16, 2 ** min(prev_failures, 4))
             backoff_delay = base_interval * mult
+        if source.get("tier") == "official":
+            backoff_delay = min(backoff_delay, 3600)
         next_attempt_at = now() + backoff_delay
         with DB_LOCK:
             con=db(); con.execute("UPDATE sources SET state='error',last_failure=?,failures=failures+1,consecutive_failures=COALESCE(consecutive_failures,0)+1,last_duration_ms=?,last_error=?,last_http_status=?,error_class=?,next_attempt_at=?,updated_at=? WHERE id=?",(now(),duration,err,http_status,error_class,next_attempt_at,now(),sid)); con.commit(); con.close()

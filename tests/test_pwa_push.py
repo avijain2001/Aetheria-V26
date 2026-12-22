@@ -517,7 +517,9 @@ def test_source_quarantine_llm_observability_and_electric_editorial_palette():
     css = (ROOT / "web" / "styles.css").read_text(encoding="utf-8")
     assert '"quarantined":' in srv
     assert "prev_failures >= 15" in srv
+    assert 'if source.get("tier") == "official":' in srv
     assert '"model_configured"' in llm
     assert '"corroborating_sources"' in llm
-    assert "--teal:" in idx and "--tangerine:" in idx and "--orchid:" in idx
-    assert "--teal:" in css and "--tangerine:" in css and "--orchid:" in css
+    for tok in ("--teal:", "--tangerine:", "--orchid:", "--sky:", "--magenta:", "--emerald:"):
+        assert tok in idx
+        assert tok in css
