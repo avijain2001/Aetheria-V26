@@ -463,3 +463,61 @@ def test_personalized_briefing_and_human_voice_enhancements():
     assert "function normalizeSpeechText(" in app_js
     assert "function buildPresenterBriefingScript(" in app_js
     assert "natural|neural|online|wavenet|studio" in app_js
+
+
+def test_service_worker_javascript_syntax():
+    import shutil
+    import subprocess
+    import pytest
+
+    sw_path = ROOT / "web" / "sw.js"
+    sw_text = sw_path.read_text(encoding="utf-8")
+    assert "Promise.all([" in sw_text
+    assert "])\n  );" in sw_text or "])\r\n  );" in sw_text
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is not installed; structural Promise.all check passed")
+    result = subprocess.run(
+        [node, "--check", str(sw_path)],
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr or result.stdout
+
+
+def test_fresh_database_initialization_creates_event_articles_before_index(tmp_path, monkeypatch):
+    import server
+
+    db_path = tmp_path / "fresh-aetheria.db"
+    monkeypatch.setattr(server, "DB_FILE", db_path)
+    server.init_db()
+
+    con = sqlite3.connect(str(db_path))
+    try:
+        tables = {
+            row[0]
+            for row in con.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        indexes = {
+            row[0]
+            for row in con.execute("SELECT name FROM sqlite_master WHERE type='index'")
+        }
+        assert "event_articles" in tables
+        assert "idx_event_articles_article" in indexes
+    finally:
+        con.close()
+
+
+def test_source_quarantine_llm_observability_and_electric_editorial_palette():
+    srv = (ROOT / "server.py").read_text(encoding="utf-8")
+    llm = (ROOT / "llm_service.py").read_text(encoding="utf-8")
+    idx = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+    css = (ROOT / "web" / "styles.css").read_text(encoding="utf-8")
+    assert '"quarantined":' in srv
+    assert "prev_failures >= 15" in srv
+    assert '"model_configured"' in llm
+    assert '"corroborating_sources"' in llm
+    assert "--teal:" in idx and "--tangerine:" in idx and "--orchid:" in idx
+    assert "--teal:" in css and "--tangerine:" in css and "--orchid:" in css

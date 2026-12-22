@@ -85,6 +85,7 @@
   --text:#F5F6FF;--muted:#B8BED2;--soft:#9AA3BF;
   --line:rgba(184,190,210,.16);--line-2:rgba(141,135,255,.30);
   --cyan:#8D87FF;--blue:#8D87FF;--red:#FF796D;--amber:#D7F45B;--green:#D7F45B;
+  --teal:#2DD4BF;--tangerine:#FB923C;--orchid:#C084FC;
   --grad:linear-gradient(100deg,#8D87FF,#FF796D 70%,#D7F45B);
   --shadow:0 18px 42px rgba(7,10,24,.45);
 }
@@ -93,6 +94,7 @@
   --text:#17172A;--muted:#55566A;--soft:#6E7087;
   --line:rgba(23,23,42,.11);--line-2:rgba(59,54,245,.24);
   --cyan:#3B36F5;--blue:#3B36F5;--red:#FF5B4D;--amber:#3B36F5;--green:#286B50;
+  --teal:#0D7A72;--tangerine:#D9601A;--orchid:#7C3AED;
   --grad:linear-gradient(100deg,#3B36F5,#FF5B4D 75%);
   --shadow:0 14px 34px rgba(23,23,42,.08);
 }

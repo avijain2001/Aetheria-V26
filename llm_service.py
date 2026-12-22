@@ -141,7 +141,14 @@ def answer_event_question(
     ctx = _build_evidence_context(event, ranked, evidence)
     sources = sorted({str(a.get("source_name") or a.get("domain") or "Source") for a in ranked if a.get("source_name") or a.get("domain")})[:8]
 
-    if is_local_llm_configured():
+    configured = is_local_llm_configured()
+    base_meta = {
+        "model_configured": configured,
+        "corroborating_sources": len(sources),
+        "evidence_articles_used": len(ranked),
+    }
+
+    if configured:
         prompt = (
             "You are Aetheria's first-party intelligence engine. Answer ONLY from the retrieved evidence below. "
             "Do not invent facts, dates, or quotes. Cite source names. Distinguish confirmed facts from uncertainty.\n\n"
@@ -156,6 +163,7 @@ def answer_event_question(
                 "latency_ms": latency_ms,
                 "answer": ans,
                 "sources": sources,
+                **base_meta,
             }
         return {
             "ok": True,
@@ -164,6 +172,7 @@ def answer_event_question(
             "latency_ms": latency_ms,
             "answer": None,
             "sources": sources,
+            **base_meta,
         }
 
-    return {"ok": True, "ai_mode": "deterministic_grounded", "answer": None, "sources": sources}
+    return {"ok": True, "ai_mode": "deterministic_grounded", "answer": None, "sources": sources, **base_meta}

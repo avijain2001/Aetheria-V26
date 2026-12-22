@@ -278,7 +278,6 @@ def init_db():
         CREATE INDEX IF NOT EXISTS idx_articles_pub_topic_ctry ON articles(published DESC, topic, country);
         CREATE INDEX IF NOT EXISTS idx_articles_fingerprint ON articles(fingerprint);
         CREATE INDEX IF NOT EXISTS idx_articles_source ON articles(source_id);
-        CREATE INDEX IF NOT EXISTS idx_event_articles_art ON event_articles(article_id);
         CREATE TABLE IF NOT EXISTS events(
           id TEXT PRIMARY KEY,title TEXT NOT NULL,topic TEXT,status TEXT NOT NULL,first_seen REAL,last_seen REAL,last_change REAL,
           velocity REAL DEFAULT 0,novelty REAL DEFAULT 0,corroboration REAL DEFAULT 0,authority REAL DEFAULT 0,urgency REAL DEFAULT 0,
@@ -1505,11 +1504,23 @@ def fetch_source(source):
         base_interval = max(45, int(source.get("interval_sec") or 120))
         prev_failures = int(source.get("consecutive_failures") or source.get("failures") or 0) + 1
         if error_class == "RATE_LIMITED":
-            backoff_delay = max(300, base_interval * 3)
-        elif error_class == "NOT_FOUND":
-            backoff_delay = max(600, base_interval * 4)
+            backoff_delay = max(300, base_interval * min(12, 3 * min(prev_failures, 4)))
+        elif error_class in ("NOT_FOUND", "FORBIDDEN", "INVALID_FEED"):
+            if prev_failures >= 15:
+                backoff_delay = 86400
+            elif prev_failures >= 8:
+                backoff_delay = 21600
+            elif prev_failures >= 3:
+                backoff_delay = 3600
+            else:
+                backoff_delay = max(600, base_interval * 4)
         elif error_class == "DNS_ERROR":
-            backoff_delay = max(180, base_interval * 2)
+            if prev_failures >= 10:
+                backoff_delay = 21600
+            elif prev_failures >= 5:
+                backoff_delay = 3600
+            else:
+                backoff_delay = max(180, base_interval * 2)
         else:
             mult = min(16, 2 ** min(prev_failures, 4))
             backoff_delay = base_interval * mult
@@ -3620,6 +3631,7 @@ def diagnostics_payload():
             "not_found":sum(1 for r in pool if r.get("error_class")=="NOT_FOUND"),
             "dns_error":sum(1 for r in pool if r.get("error_class")=="DNS_ERROR"),
             "timeout":sum(1 for r in pool if r.get("error_class")=="TIMEOUT"),
+            "quarantined":sum(1 for r in pool if int(r.get("consecutive_failures") or 0)>=8 and r.get("error_class") in ("NOT_FOUND","FORBIDDEN","INVALID_FEED","DNS_ERROR")),
             "errors":sum(1 for r in pool if r["state"]=="error")
         }
 

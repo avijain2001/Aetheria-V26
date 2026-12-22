@@ -246,24 +246,25 @@ self.addEventListener('notificationclick', (event) => {
         body: JSON.stringify({ event_id: data.event_id || '', stage: 'notification_clicked' })
       }).catch(() => {}),
       self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (clientList) => {
-      for (const client of clientList) {
-        if (client.url.startsWith(self.location.origin) && 'focus' in client) {
-          await client.focus();
-          client.postMessage({
-            type: 'AETHERIA_DEEP_LINK',
-            url: targetUrl,
-            data
-          });
-          if ('navigate' in client && client.url !== targetUrl) {
-            try { await client.navigate(targetUrl); } catch (_) {}
+        for (const client of clientList) {
+          if (client.url.startsWith(self.location.origin) && 'focus' in client) {
+            await client.focus();
+            client.postMessage({
+              type: 'AETHERIA_DEEP_LINK',
+              url: targetUrl,
+              data
+            });
+            if ('navigate' in client && client.url !== targetUrl) {
+              try { await client.navigate(targetUrl); } catch (_) {}
+            }
+            return;
           }
-          return;
         }
-      }
-      if (self.clients.openWindow) {
-        return self.clients.openWindow(targetUrl);
-      }
-    })
+        if (self.clients.openWindow) {
+          return self.clients.openWindow(targetUrl);
+        }
+      })
+    ])
   );
 });
 
