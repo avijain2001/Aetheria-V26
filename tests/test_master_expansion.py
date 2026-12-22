@@ -142,8 +142,25 @@ def test_ssrf_guard_blocks_private_and_loopback():
     ok3, _ = research_governance.is_safe_public_url("http://10.0.0.5/internal")
     ok4, _ = research_governance.is_safe_public_url("file:///etc/passwd")
     ok5, _ = research_governance.is_safe_public_url("https://pib.gov.in/RssMain.aspx?ModId=6&Lang=1")
-    assert ok1 is False and ok2 is False and ok3 is False and ok4 is False
+    ok6, _ = research_governance.is_safe_public_url("http://[::ffff:127.0.0.1]/secret")
+    ok7, _ = research_governance.is_safe_public_url("http://[::ffff:169.254.169.254]/latest/")
+    assert ok1 is False and ok2 is False and ok3 is False and ok4 is False and ok6 is False and ok7 is False
     assert ok5 is True
+
+
+def test_new_themes_and_truthful_deployment():
+    idx = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+    app_js = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+    for t in ("sage-mist", "skyglass", "rose-quartz"):
+        assert f'body[data-theme="{t}"]' in idx
+        assert f'body[data-theme="{t}"][data-mode="light"]' in idx
+        assert f"'{t}'" in app_js
+    # All 9 existing themes preserved
+    for old_t in ("newspaper", "paper", "midnight", "aurora", "crimson", "amethyst", "terracotta", "slate", "solarized"):
+        assert f"'{old_t}'" in app_js
+    srv = (ROOT / "server.py").read_text(encoding="utf-8")
+    assert '"always_on_ready":True' not in srv
+    assert "prnewswire.com" in srv
 
 
 def test_scorecard_and_dpdp_inventory():

@@ -1208,8 +1208,9 @@ def source_item_limit(source):
 
 _PROMO_URL_SEGMENTS = (
     "/sponsored", "/sponsor/", "/brand-studio", "/brandwire", "/advertorial",
-    "/partner-content", "/paid-content", "/deals/", "/shopping/", "/affiliate",
-    "/coupons", "/promo-code", "/shop/", "/product-reviews/"
+    "/partner-content", "/paid-content", "/paid-partnership", "/deals/", "/shopping/",
+    "/affiliate", "/affiliate-disclosure", "/coupons", "/promo-code", "/shop/",
+    "/product-reviews/", "prnewswire.com", "businesswire.com", "globenewswire.com"
 )
 _PROMO_TITLE_RE = re.compile(
     r"(?:^\s*(?:sponsored|advertorial|partner\s+content|brand\s+post|promoted)\b|"
@@ -5731,7 +5732,21 @@ class Handler(BaseHTTPRequestHandler):
         if path=="/api/intelligence/status":
             self.send_json(200,{"ok":True,**intelligence_status()},send_body=send_body); return
         if path=="/api/deployment":
-            self.send_json(200,{"ok":True,"version":VERSION,"host":HOST,"port":PORT,"always_on_ready":True,"admin_access":"Tailscale Serve supported","public_access":"Tailscale Funnel or Cloudflare Tunnel supported","note":"The engine still requires an always-on host; deployment scripts are included in this package."},send_body=send_body); return
+            is_render = bool(os.environ.get("RENDER") or os.environ.get("RENDER_SERVICE_ID"))
+            always_on = (not is_render) or (os.environ.get("AETHERIA_ALWAYS_ON", "") == "1")
+            self.send_json(200,{
+                "ok":True,
+                "version":VERSION,
+                "host":HOST,
+                "port":PORT,
+                "environment":"render" if is_render else "local",
+                "resource_profile":RESOURCE_PROFILE or "default",
+                "workers":MAX_WORKERS,
+                "always_on_ready":always_on,
+                "local_llm_configured":llm_service.is_local_llm_configured(),
+                "neural_tts_configured":False,
+                "note":"Render Free tier sleeps after 15 minutes of inactivity; always-on 24x7 ingestion and outbox dispatch require an always-on plan." if (is_render and not always_on) else "Local host running; external 24x7 availability requires an always-on host."
+            },send_body=send_body); return
         if path=="/api/sources":
             self.send_json(200,{"sources":source_status()},send_body=send_body); return
         if path=="/api/diagnostics":

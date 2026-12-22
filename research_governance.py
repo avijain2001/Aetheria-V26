@@ -57,9 +57,11 @@ def is_safe_public_url(url: str, allow_private: bool = False) -> Tuple[bool, str
             return (True, "allowed_private_dev")
         return (False, "blocked_loopback_host")
 
-    # If literal IP, validate directly
+    # If literal IP, validate directly (unwrap IPv4-mapped IPv6 addresses like ::ffff:127.0.0.1)
     try:
         ip = ipaddress.ip_address(host)
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+            ip = ip.ipv4_mapped
         if not allow_private and (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved):
             return (False, "blocked_private_ip")
         return (True, "ok")
@@ -72,6 +74,8 @@ def is_safe_public_url(url: str, allow_private: bool = False) -> Tuple[bool, str
         for info in infos:
             addr = info[4][0]
             ip = ipaddress.ip_address(addr)
+            if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+                ip = ip.ipv4_mapped
             if not allow_private and (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved):
                 return (False, f"blocked_resolved_private_ip:{addr}")
     except socket.gaierror:
