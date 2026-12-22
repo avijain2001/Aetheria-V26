@@ -124,3 +124,12 @@ def test_scheduler_uses_o1_sets_without_quality_degradation():
     assert "src_by_id={s[\"id\"]: s for s in src}" in src
     assert "any(ss[\"id\"]==x and ss.get(\"tier\")==\"discovery\" for ss in src)" not in src
     assert "interval = max(15, min(45, raw_interval // 2))" in src
+
+
+def test_hidden_curl_prevents_console_windows_and_pipe_errors():
+    src = (Path(__file__).resolve().parent.parent / "server.py").read_text(encoding="utf-8")
+    assert "CREATE_NO_WINDOW" in src
+    assert "STARTF_USESHOWWINDOW" in src
+    assert "subprocess.DEVNULL" in src
+    assert "_CURL_SEMAPHORE" in src
+    assert "def _run_hidden_curl(" in src

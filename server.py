@@ -1127,6 +1127,28 @@ def _header_block(text: str):
     return status,hdr
 
 
+_CURL_SEMAPHORE = threading.Semaphore(max(2, min(8, MAX_WORKERS)))
+
+
+def _run_hidden_curl(cmd, timeout):
+    """Run curl.exe on Windows with CREATE_NO_WINDOW and safe pipe handling (prevents black windows & 0x800700e8)."""
+    kwargs = {
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.PIPE,
+        "timeout": timeout + 1.5,
+        "check": False,
+    }
+    if os.name == "nt":
+        si = subprocess.STARTUPINFO()
+        si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        si.wShowWindow = 0  # SW_HIDE
+        kwargs["startupinfo"] = si
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+    with _CURL_SEMAPHORE:
+        return subprocess.run(cmd, **kwargs)
+
+
 def request_bytes(url, etag=None, last_modified=None, timeout=8):
     allow_priv = os.environ.get("AETHERIA_ALLOW_PRIVATE_FETCH", "") == "1"
     safe_ok, safe_reason = research_governance.is_safe_public_url(url, allow_private=allow_priv)
@@ -1135,6 +1157,22 @@ def request_bytes(url, etag=None, last_modified=None, timeout=8):
     headers={"User-Agent":USER_AGENT,"Accept":"application/rss+xml,application/atom+xml,application/json,application/xml,text/xml,application/geo+json,*/*"}
     if etag: headers["If-None-Match"]=etag
     if last_modified: headers["If-Modified-Since"]=last_modified
+    # Prefer in-process urllib first (zero subprocesses, zero console windows, zero 0x800700e8 pipe failures)
+    try:
+        req=urllib.request.Request(url,headers=headers)
+        with urllib.request.urlopen(req,timeout=timeout) as r:
+            raw=r.read(MAX_RESPONSE_BYTES+1)
+            if len(raw)>MAX_RESPONSE_BYTES: raise ValueError("response exceeded configured maximum")
+            return r.status,raw,dict(r.headers)
+    except urllib.error.HTTPError as he:
+        if he.code == 304:
+            return 304, b"", dict(he.headers or {})
+        if he.code in (403, 406, 429, 503):
+            pass  # Fall through to hidden curl for TLS/compression-sensitive publishers
+        else:
+            raise OSError(f"HTTP {he.code}")
+    except Exception:
+        pass
     curl=shutil.which("curl") or shutil.which("curl.exe")
     if curl:
         import tempfile
@@ -1144,7 +1182,7 @@ def request_bytes(url, etag=None, last_modified=None, timeout=8):
             for k,v in headers.items(): cmd += ["-H",f"{k}: {v}"]
             cmd.append(url)
             try:
-                proc=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=timeout+1.5,check=False)
+                proc=_run_hidden_curl(cmd, timeout=timeout)
             except subprocess.TimeoutExpired:
                 raise TimeoutError(f"request deadline exceeded after {timeout:.1f}s")
             if proc.returncode != 0:
@@ -1157,11 +1195,7 @@ def request_bytes(url, etag=None, last_modified=None, timeout=8):
             if status==304: return 304,b"",hdr
             if status<200 or status>=300: raise OSError(f"HTTP {status}")
             return status,body,hdr
-    req=urllib.request.Request(url,headers=headers)
-    with urllib.request.urlopen(req,timeout=timeout) as r:
-        raw=r.read(MAX_RESPONSE_BYTES+1)
-        if len(raw)>MAX_RESPONSE_BYTES: raise ValueError("response exceeded configured maximum")
-        return r.status,raw,dict(r.headers)
+    raise OSError("HTTP request failed")
 
 
 def source_item_limit(source):

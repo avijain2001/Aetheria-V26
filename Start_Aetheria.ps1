@@ -10,14 +10,16 @@ $LogDir = Join-Path $DataDir "logs"
 $PidFile = Join-Path $DataDir "aetheria.pid"
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 
-# Single-instance check
+# Single-instance check with PID ownership verification (handles stale PID and PID reuse)
 if (Test-Path $PidFile) {
   $oldPid = Get-Content $PidFile -ErrorAction SilentlyContinue | Select-Object -First 1
   if ($oldPid -match '^\d+$') {
-    $proc = Get-Process -Id ([int]$oldPid) -ErrorAction SilentlyContinue
-    if ($proc) {
+    $wp = Get-CimInstance Win32_Process -Filter "ProcessId = $([int]$oldPid)" -ErrorAction SilentlyContinue
+    if ($wp -and $wp.Name -like 'python*' -and $wp.CommandLine -like '*server.py*') {
       Write-Output "Aetheria is already running (PID $oldPid). Use Status_Aetheria.ps1 or Stop_Aetheria.ps1."
       exit 0
+    } else {
+      Remove-Item $PidFile -Force -ErrorAction SilentlyContinue
     }
   }
 }

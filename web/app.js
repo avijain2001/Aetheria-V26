@@ -1626,14 +1626,14 @@
     const amtVal = state.fxAmount != null && state.fxAmount !== '' ? state.fxAmount : '1';
     const amtNum = Number(amtVal) || 0;
     const converted = amtNum * (rateMap[fromCode] / rateMap[toCode]);
-    const dec = converted > 0 && converted < 1 ? 4 : 2;
+    const fxDec = converted > 0 && converted < 1 ? 4 : 2;
     const prefix = toCode === 'INR' ? '₹' : '';
     const convHtml = fxRates.length ? `<div class="market-converter">
       <input type="number" id="fxConvAmount" value="${esc(amtVal)}" min="0" step="any" aria-label="Currency amount" />
       <select id="fxConvFrom" aria-label="From currency">${codes.map(c => `<option value="${esc(c)}" ${fromCode === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
       <button type="button" id="fxConvSwap" class="market-mini-btn" aria-label="Swap currencies" title="Swap currencies" style="padding:4px 8px;min-width:28px;">⇄</button>
       <select id="fxConvTo" aria-label="To currency">${codes.map(c => `<option value="${esc(c)}" ${toCode === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
-      <span class="market-conv-eq" id="fxConvResult">= ${prefix}${converted.toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec })} ${esc(toCode)}</span>
+      <span class="market-conv-eq" id="fxConvResult">= ${prefix}${converted.toLocaleString(undefined, { minimumFractionDigits: fxDec, maximumFractionDigits: fxDec })} ${esc(toCode)}</span>
     </div>` : '';
 
     return `<div class="market-intel-strip">

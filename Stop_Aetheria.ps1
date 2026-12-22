@@ -5,8 +5,8 @@ $stopped = $false
 if (Test-Path $PidFile) {
   $oldPid = Get-Content $PidFile -ErrorAction SilentlyContinue | Select-Object -First 1
   if ($oldPid -match '^\d+$') {
-    $proc = Get-Process -Id ([int]$oldPid) -ErrorAction SilentlyContinue
-    if ($proc) {
+    $wp = Get-CimInstance Win32_Process -Filter "ProcessId = $([int]$oldPid)" -ErrorAction SilentlyContinue
+    if ($wp -and $wp.Name -like 'python*' -and $wp.CommandLine -like '*server.py*') {
       Stop-Process -Id ([int]$oldPid) -Force -ErrorAction SilentlyContinue
       Write-Output "Stopped Aetheria (PID $oldPid)."
       $stopped = $true
