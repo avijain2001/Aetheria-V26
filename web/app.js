@@ -1114,10 +1114,10 @@
           </section>
 
           ${(() => {
-            const prov = data.provenance || {};
-            const media = data.media_authenticity || {};
-            const persp = data.perspective_comparison || {};
-            const wg = data.world_graph || {};
+            const prov = d.provenance || {};
+            const media = d.media_authenticity || {};
+            const persp = d.perspective_comparison || {};
+            const wg = d.world_graph || {};
             const origin = prov.origin_source;
             const claims = (prov.claim_provenance || []).slice(0, 4);
             const rels = (wg.relationships || []).slice(0, 6);
@@ -1237,7 +1237,8 @@
         });
       });
       wireDynamicInteractions();
-    } catch {
+    } catch (err) {
+      console.error('[openStory]', err);
       if (requestSeq !== state.storyRequestSeq || !modal.classList.contains('open')) return;
       if (content) {
         content.innerHTML = `
@@ -2277,7 +2278,6 @@
     $('globalAssistantForm')?.addEventListener('submit', (ev) => { ev.preventDefault(); answerGlobalQ($('globalAssistantInput')?.value); });
     $('mainView').querySelectorAll('[data-read-filter]').forEach(btn => btn.addEventListener('click', () => { state.readFilter = btn.dataset.readFilter; renderReadPage(); }));
     $('mainView').querySelectorAll('[data-read-entity]').forEach(btn => btn.addEventListener('click', () => { state.searchQuery = btn.dataset.readEntity; navigate('Search'); }));
-    $('mainView').querySelectorAll('[data-open-event]').forEach(card => card.addEventListener('click', () => openStory(card.dataset.openEvent)));
     wireDynamicInteractions();
   }
 
@@ -2626,12 +2626,16 @@
   }
 
   function bindHome() {
-    document.querySelectorAll('[data-open-story],[data-open-event]').forEach(el => el.addEventListener('click', e => {
-      e.preventDefault(); e.stopPropagation();
-      const url = el.dataset.sourceUrl || '';
-      if (url && openSource(url)) return;
-      openStory(el.dataset.openStory || el.dataset.openEvent);
-    }));
+    document.querySelectorAll('[data-open-story]').forEach(el => {
+      if (el.dataset.boundStory) return;
+      el.dataset.boundStory = '1';
+      el.addEventListener('click', e => {
+        e.preventDefault(); e.stopPropagation();
+        const url = el.dataset.sourceUrl || '';
+        if (url && openSource(url)) return;
+        openStory(el.dataset.openStory || el.dataset.openEvent);
+      });
+    });
     bindStackControls();
     wireDynamicInteractions();
   }

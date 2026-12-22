@@ -523,3 +523,9 @@ def test_source_quarantine_llm_observability_and_electric_editorial_palette():
     for tok in ("--teal:", "--tangerine:", "--orchid:", "--sky:", "--magenta:", "--emerald:"):
         assert tok in idx
         assert tok in css
+
+
+def test_open_story_uses_valid_response_variable():
+    app_js = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+    assert "const prov = d.provenance || {};" in app_js
+    assert "data.provenance" not in app_js
