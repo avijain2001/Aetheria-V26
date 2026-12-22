@@ -417,23 +417,68 @@
     return chunks.length ? chunks : [clean];
   }
 
+  function normalizeSpeechText(text) {
+    return String(text || '')
+      .replace(/₹\s*([\d,.]+)/g, '$1 rupees')
+      .replace(/\$\s*([\d,.]+)/g, '$1 dollars')
+      .replace(/(\d+(?:\.\d+)?)\s*%/g, '$1 percent')
+      .replace(/\s*[·•|—–]+\s*/g, ', ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
   function pickPreferredVoice(text) {
     try {
       const voices = window.speechSynthesis?.getVoices?.() || [];
       if (!voices.length) return null;
       const isHindi = /[\u0900-\u097F]/.test(text);
-      if (isHindi) {
-        return voices.find(v => /^hi[-_]?IN/i.test(v.lang)) || voices.find(v => /^hi/i.test(v.lang)) || null;
-      }
-      return voices.find(v => /^en[-_]?IN/i.test(v.lang)) || voices.find(v => /^en/i.test(v.lang)) || null;
+      const scoreVoice = (v) => {
+        const name = String(v.name || '').toLowerCase();
+        const lang = String(v.lang || '').toLowerCase();
+        let score = 0;
+        if (isHindi) {
+          if (lang.startsWith('hi-in') || lang === 'hi_in') score += 100;
+          else if (lang.startsWith('hi')) score += 60;
+          else return -100;
+        } else {
+          if (lang.startsWith('en-in') || lang === 'en_in') score += 90;
+          else if (lang.startsWith('en-gb') || lang.startsWith('en-us')) score += 60;
+          else if (lang.startsWith('en')) score += 40;
+          else return -100;
+        }
+        if (/natural|neural|online|wavenet|studio/i.test(name)) score += 50;
+        if (/google|microsoft/i.test(name)) score += 20;
+        if (/neerja|prabhat|aditi|raveena|heera|swara|madhur|aria|jenny|guy|libby|sonia/i.test(name)) score += 25;
+        if (v.localService === false) score += 10;
+        return score;
+      };
+      const ranked = voices.map(v => ({ v, s: scoreVoice(v) })).filter(x => x.s > 0).sort((a, b) => b.s - a.s);
+      return ranked.length ? ranked[0].v : null;
     } catch (_) { return null; }
+  }
+
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    try { window.speechSynthesis.onvoiceschanged = () => { try { window.speechSynthesis.getVoices(); } catch (_) {} }; } catch (_) {}
+  }
+
+  function buildPresenterBriefingScript(items, stampText) {
+    if (!items || !items.length) return '';
+    const leads = items.slice(0, 4);
+    const hasHi = leads.some(b => hasDevanagari(b.title));
+    if (hasHi && leads.every(b => hasDevanagari(b.title))) {
+      const ordinals = ['पहली खबर,', 'अगली खबर,', 'इसके बाद,', 'अंत में,'];
+      return leads.map((b, i) => `${ordinals[i] || ''} ${b.title}.`).join(' ');
+    }
+    const ordinals = ['First,', 'Next,', 'Also,', 'Finally,'];
+    const intro = stampText ? `Your Aetheria briefing, ${stampText.toLowerCase()}. ` : 'Your Aetheria briefing. ';
+    return intro + leads.map((b, i) => `${ordinals[i] || ''} ${b.title}.`).join(' ');
   }
 
   function toggleSpeech(text, btn, title = 'Aetheria Audio', idleLabel = 'Listen') {
     const wasPlaying = btn?.classList.contains('playing');
     stopSpeech();
     if (wasPlaying || !text) return;
-    const clean = String(text).trim();
+    const clean = normalizeSpeechText(text);
     const chunks = splitSpeechChunks(clean);
     if (!chunks.length) return;
     const rate = audioState.rate || 1;
@@ -480,11 +525,17 @@
         const chunkText = chunks[idx];
         const utter = new SpeechSynthesisUtterance(chunkText);
         utter.rate = rate;
+        utter.pitch = 1.02;
         const v = pickPreferredVoice(chunkText);
-        if (v) utter.voice = v;
+        if (v) {
+          utter.voice = v;
+          if (v.lang) utter.lang = v.lang;
+        }
         utter.onend = () => {
           idx += 1;
-          speakNext();
+          setTimeout(() => {
+            if (audioState.text === clean && !audioState.paused) speakNext();
+          }, 160);
         };
         utter.onerror = (ev) => {
           if (ev?.error === 'canceled' || ev?.error === 'interrupted') return;
@@ -3051,6 +3102,7 @@
       if (source && !e.target.closest('[data-route]')) { e.preventDefault(); e.stopPropagation(); if (openSource(source.dataset.sourceUrl)) return; }
       const route = e.target.closest('[data-route]');
       if (route && !route.dataset.categoryTrigger) { e.preventDefault(); navigate(route.dataset.route); return; }
+      if (!e.target?.isConnected) return;
       if (!e.target.closest('.category-panel')) closeCategoryPanels();
       if (!e.target.closest('#appearancePanel') && !e.target.closest('#themeBtn')) closeAppearance();
       if (!e.target.closest('#notifDrawer') && !e.target.closest('#notifBtn')) closeNotifDrawer();
@@ -4213,18 +4265,39 @@
         pushBar.querySelector('#drawerEnablePush')?.addEventListener('click', enablePriorityPushFromGesture);
       }
     }
-    const briefingSource = (state.liveAlerts || []).filter(x => x.isTracked || x.isBreaking).slice(0, 3);
-    const briefingText = briefingSource.length
-      ? briefingSource.map((b, i) => `${i + 1}. ${b.title}`).join(' ')
-      : '';
-    const latestBriefAt = briefingSource.reduce((mx, b) => Math.max(mx, Number(b.at || 0)), 0);
+    const briefLens = state.notifBriefLens || 'priority';
+    const allAlerts = state.liveAlerts || [];
+    const briefingSource = allAlerts.filter(x => {
+      if (briefLens === 'india') return /india|delhi|rbi|sebi|parliament|lok sabha|supreme court/i.test(`${x.tag} ${x.title} ${x.sub}`);
+      if (briefLens === 'unread') return !readSet.has(x.id);
+      return x.isTracked || x.isBreaking;
+    }).slice(0, 4);
+    const fallbackBrief = briefingSource.length ? briefingSource : (briefLens === 'priority' ? allAlerts.slice(0, 3) : []);
+    const latestBriefAt = fallbackBrief.reduce((mx, b) => Math.max(mx, Number(b.at || 0)), 0);
     const briefingStamp = latestBriefAt ? `Updated ${formatAge(latestBriefAt)}` : (state.bootstrap?.ready ? 'Monitoring live sources' : 'Live data currently unavailable');
+    const briefingText = buildPresenterBriefingScript(fallbackBrief, briefingStamp);
+    const lensTabs = [
+      { id: 'priority', label: 'Priority' },
+      { id: 'india', label: 'India' },
+      { id: 'unread', label: 'Unread' }
+    ].map(l => `<button type="button" class="notif-brief-lens ${briefLens === l.id ? 'active' : ''}" data-brief-lens="${l.id}">${l.label}</button>`).join('');
+    const briefRows = fallbackBrief.length
+      ? `<div class="notif-briefing-list">${fallbackBrief.map((b, i) => `
+          <button type="button" class="notif-brief-item" data-brief-open="${esc(b.id)}">
+            <span class="notif-brief-num">0${i + 1}</span>
+            <span>
+              <span class="notif-brief-title"${hasDevanagari(b.title) ? ' lang="hi"' : ''}>${esc(b.title)}</span>
+              <span class="notif-brief-meta">${esc(b.tag || 'News')} · ${esc(b.at ? formatAge(b.at) : 'Live')}${!readSet.has(b.id) ? ' · Unread' : ''}</span>
+            </span>
+          </button>`).join('')}</div>`
+      : `<p class="notif-briefing-body">${esc(state.bootstrap?.ready ? 'No matching developments in this briefing lens right now.' : 'Live data currently unavailable.')}</p>`;
     const briefingCard = `<div class="notif-briefing-card">
       <div class="notif-briefing-head">
         <strong>✦ PERSONALIZED BRIEFING · ${esc(briefingStamp)}</strong>
-        ${briefingSource.length ? `<button type="button" class="read-audio-btn" id="drawerAudioBriefBtn">${AUDIO_SVG_LISTEN}<span>Listen</span></button>` : ''}
+        ${fallbackBrief.length ? `<button type="button" class="read-audio-btn" id="drawerAudioBriefBtn">${AUDIO_SVG_LISTEN}<span>Listen</span></button>` : ''}
       </div>
-      <p class="notif-briefing-body">${esc(briefingSource.length ? briefingSource.map(b => b.title).join(' · ') : (state.bootstrap?.ready ? 'No active breaking or tracked-topic developments in the current snapshot.' : 'Live data currently unavailable.'))}</p>
+      <div class="notif-briefing-lenses">${lensTabs}</div>
+      ${briefRows}
     </div>`;
 
     let clearedSet = new Set();
@@ -4242,7 +4315,26 @@
       </button><button type="button" class="notif-clear-one" data-notif-clear="${esc(x.id)}" aria-label="Clear notification" title="Clear">×</button></div>`;
     }).join('') : '<div class="empty-state">No alerts in this filter.</div>');
     listHost.querySelector('#drawerAudioBriefBtn')?.addEventListener('click', (ev) => {
+      ev.stopPropagation();
       toggleSpeech(briefingText, ev.currentTarget, 'Personalized Briefing', 'Listen');
+    });
+    listHost.querySelectorAll('[data-brief-lens]').forEach(btn => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        state.notifBriefLens = btn.dataset.briefLens;
+        renderNotifDrawer();
+      });
+    });
+    listHost.querySelectorAll('[data-brief-open]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.briefOpen;
+        const rs = getReadNotifIds();
+        rs.add(id);
+        saveReadNotifIds(rs);
+        closeNotifDrawer();
+        syncLiveNotifications(state.bootstrap);
+        openStory(id);
+      });
     });
     listHost.querySelectorAll('[data-notif-clear]').forEach(btn => {
       btn.addEventListener('click', (ev) => {

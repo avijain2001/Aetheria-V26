@@ -451,3 +451,13 @@ def test_test_notification_removed_and_electric_editorial_tokens_present():
     assert "/api/push/subscribe" in srv and "process_push_outbox" in srv
     assert '[data-theme="electric-editorial"]' in styles_css
     assert '[data-theme="electric-editorial"][data-mode="light"]' in styles_css
+
+
+def test_personalized_briefing_and_human_voice_enhancements():
+    idx = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+    app_js = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+    assert ".notif-push-bar[hidden] { display: none !important; }" in idx
+    assert ".notif-brief-item" in idx
+    assert "function normalizeSpeechText(" in app_js
+    assert "function buildPresenterBriefingScript(" in app_js
+    assert "natural|neural|online|wavenet|studio" in app_js
