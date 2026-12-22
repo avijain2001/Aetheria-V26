@@ -151,16 +151,28 @@ def test_ssrf_guard_blocks_private_and_loopback():
 def test_new_themes_and_truthful_deployment():
     idx = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
     app_js = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
-    for t in ("sage-mist", "skyglass", "rose-quartz"):
-        assert f'body[data-theme="{t}"]' in idx
-        assert f'body[data-theme="{t}"][data-mode="light"]' in idx
-        assert f"'{t}'" in app_js
+    assert 'body[data-theme="electric-editorial"]' in idx
+    assert 'body[data-theme="electric-editorial"][data-mode="light"]' in idx
+    assert "'electric-editorial'" in app_js
+    # Removed palettes must not remain in theme selector
+    assert 'data-theme="sage-mist"' not in idx
+    assert 'data-theme="skyglass"' not in idx
+    assert 'data-theme="rose-quartz"' not in idx
     # All 9 existing themes preserved
     for old_t in ("newspaper", "paper", "midnight", "aurora", "crimson", "amethyst", "terracotta", "slate", "solarized"):
         assert f"'{old_t}'" in app_js
+    import server
+    # Genuine corporate earnings disclosure on PR Newswire is retained as company_disclosure (not independent corroboration)
+    corp = server.classify_content_type("Acme Corp Reports Q4 Results and Earnings", "https://www.prnewswire.com/news-releases/acme-q4.html")
+    assert corp["content_type"] == "company_disclosure"
+    assert corp["is_commercial_promo"] is False
+    assert corp["counts_as_independent_corroboration"] is False
+    # Sponsored content is flagged as commercial promo
+    promo = server.classify_content_type("Sponsored: Best Deal 50% Off", "https://example.com/sponsored/deal")
+    assert promo["is_commercial_promo"] is True
     srv = (ROOT / "server.py").read_text(encoding="utf-8")
-    assert '"always_on_ready":True' not in srv
-    assert "prnewswire.com" in srv
+    assert "production_always_on_verified" in srv
+    assert "local_application_ready" in srv
 
 
 def test_scorecard_and_dpdp_inventory():

@@ -1210,7 +1210,13 @@ _PROMO_URL_SEGMENTS = (
     "/sponsored", "/sponsor/", "/brand-studio", "/brandwire", "/advertorial",
     "/partner-content", "/paid-content", "/paid-partnership", "/deals/", "/shopping/",
     "/affiliate", "/affiliate-disclosure", "/coupons", "/promo-code", "/shop/",
-    "/product-reviews/", "prnewswire.com", "businesswire.com", "globenewswire.com"
+    "/product-reviews/"
+)
+_PRESS_RELEASE_DOMAINS = ("prnewswire.com", "businesswire.com", "globenewswire.com")
+_MATERIAL_CORP_RE = re.compile(
+    r"\b(q[1-4]\s+results|quarterly\s+results|earnings|sebi|sec\s+filing|regulatory\s+filing|"
+    r"recall|safety\s+notice|merger|acquisition|ipo|dividend|board\s+approv|annual\s+report|financial\s+results)\b",
+    re.I,
 )
 _PROMO_TITLE_RE = re.compile(
     r"(?:^\s*(?:sponsored|advertorial|partner\s+content|brand\s+post|promoted)\b|"
@@ -1223,15 +1229,43 @@ _PROMO_TITLE_RE = re.compile(
 )
 
 
-def _is_promotional_article(title: str, url: str, description: str = "") -> bool:
+def classify_content_type(title: str, url: str, description: str = "", tier: str = "") -> Dict[str, Any]:
+    """Evidence-based content-type classification distinguishing journalism, corporate disclosures, press releases, and ads."""
     low_url = (url or "").lower()
-    if any(seg in low_url for seg in _PROMO_URL_SEGMENTS):
-        return True
-    if _PROMO_TITLE_RE.search(title or ""):
-        return True
-    if description and re.match(r"^\s*(?:sponsored|advertorial|partner\s+content)\b", description, re.I):
-        return True
-    return False
+    low_title = (title or "").strip()
+    low_desc = (description or "").strip()
+    if any(seg in low_url for seg in _PROMO_URL_SEGMENTS) or _PROMO_TITLE_RE.search(low_title) or (low_desc and re.match(r"^\s*(?:sponsored|advertorial|partner\s+content)\b", low_desc, re.I)):
+        return {
+            "content_type": "sponsored_or_promo",
+            "is_commercial_promo": True,
+            "counts_as_independent_corroboration": False,
+            "confidence": 0.90,
+        }
+    if any(d in low_url for d in _PRESS_RELEASE_DOMAINS):
+        is_material = bool(_MATERIAL_CORP_RE.search(f"{low_title} {low_desc}"))
+        return {
+            "content_type": "company_disclosure" if is_material else "press_release",
+            "is_commercial_promo": not is_material,
+            "counts_as_independent_corroboration": False,
+            "confidence": 0.80,
+        }
+    if str(tier or "").lower() == "official":
+        return {
+            "content_type": "official_communication",
+            "is_commercial_promo": False,
+            "counts_as_independent_corroboration": False,
+            "confidence": 0.95,
+        }
+    return {
+        "content_type": "independent_journalism",
+        "is_commercial_promo": False,
+        "counts_as_independent_corroboration": True,
+        "confidence": 0.75,
+    }
+
+
+def _is_promotional_article(title: str, url: str, description: str = "") -> bool:
+    return bool(classify_content_type(title, url, description).get("is_commercial_promo"))
 
 
 def parse_feed(raw: bytes, source):
@@ -5733,7 +5767,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(200,{"ok":True,**intelligence_status()},send_body=send_body); return
         if path=="/api/deployment":
             is_render = bool(os.environ.get("RENDER") or os.environ.get("RENDER_SERVICE_ID"))
-            always_on = (not is_render) or (os.environ.get("AETHERIA_ALWAYS_ON", "") == "1")
+            always_on = bool(is_render and os.environ.get("AETHERIA_ALWAYS_ON", "") == "1")
+            st = system_state()
+            last_ing = float(st.get("last_ingest") or 0)
             self.send_json(200,{
                 "ok":True,
                 "version":VERSION,
@@ -5742,10 +5778,22 @@ class Handler(BaseHTTPRequestHandler):
                 "environment":"render" if is_render else "local",
                 "resource_profile":RESOURCE_PROFILE or "default",
                 "workers":MAX_WORKERS,
+                "local_process_running":True,
+                "local_application_ready":bool(st.get("ready")),
+                "background_worker_ready":bool(st.get("feed_ready")),
+                "scheduler_healthy":bool(last_ing and (now() - last_ing) < 300),
+                "production_always_on_verified":always_on,
+                "production_host_type":"render_always_on" if (is_render and always_on) else ("render_free_sleepable" if is_render else "local_windows_host"),
                 "always_on_ready":always_on,
                 "local_llm_configured":llm_service.is_local_llm_configured(),
                 "neural_tts_configured":False,
-                "note":"Render Free tier sleeps after 15 minutes of inactivity; always-on 24x7 ingestion and outbox dispatch require an always-on plan." if (is_render and not always_on) else "Local host running; external 24x7 availability requires an always-on host."
+                "external_dependencies_available":{
+                    "postgres":bool(os.environ.get("DATABASE_URL")),
+                    "vapid":bool(push_service.get_vapid_public_key()),
+                    "local_llm":llm_service.is_local_llm_configured(),
+                    "neural_tts":False
+                },
+                "note":"Render Free tier sleeps after 15 minutes of inactivity; 24x7 always-on production requires an always-on host." if not always_on else "Always-on production verified."
             },send_body=send_body); return
         if path=="/api/sources":
             self.send_json(200,{"sources":source_status()},send_body=send_body); return

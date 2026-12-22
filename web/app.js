@@ -2974,9 +2974,9 @@
     let savedTheme = localStorage.getItem('aetheria-theme') || 'newspaper';
     if (savedTheme === 'ember') savedTheme = 'crimson';
     if (savedTheme === 'nordic') savedTheme = 'slate';
-    if (savedTheme === 'sage') savedTheme = 'sage-mist';
+    if (savedTheme === 'sage' || savedTheme === 'sage-mist' || savedTheme === 'skyglass' || savedTheme === 'rose-quartz') savedTheme = 'electric-editorial';
     if (savedTheme === 'teal') savedTheme = 'aurora';
-    const validThemes = ['newspaper', 'paper', 'midnight', 'aurora', 'crimson', 'amethyst', 'terracotta', 'slate', 'solarized', 'sage-mist', 'skyglass', 'rose-quartz'];
+    const validThemes = ['newspaper', 'paper', 'midnight', 'aurora', 'crimson', 'amethyst', 'terracotta', 'slate', 'solarized', 'electric-editorial'];
     if (!validThemes.includes(savedTheme)) {
       savedTheme = 'newspaper';
     }
