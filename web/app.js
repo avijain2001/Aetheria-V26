@@ -1520,8 +1520,7 @@
       const published = x.latest_published || x.published || x.last_seen;
       const timeLabel = published ? `${Number(x.latest_published || x.published) > 0 ? 'Published' : 'Observed'} ${formatPublished(published)}` : '';
       const impactScore = storyImpactScore(x);
-      const scoreClass = impactScore >= 70 ? 'impact-high' : impactScore >= 40 ? 'impact-medium' : 'impact-low';
-      const impactBadge = impactScore > 0 ? `<span class="impact-icon ${scoreClass}" style="display:inline-flex; align-items:center; justify-content:center; width:20px; height:20px; border-radius:50%; margin-left:6px; border:1px solid var(--line-2); background:var(--surface); vertical-align:middle;" title="Impact ${impactScore}/100"><span class="impact-inline-score" style="font-size:9px;line-height:1;position:static;">${impactScore}</span></span>` : '';
+      const impactBadge = impactScore > 0 ? `<span class="read-dossier-score" title="Impact ${impactScore}/100">Impact ${impactScore}</span>` : '';
       const context = String(x.description || x.reason || '').trim();
       const imageMarkup = image ? `<div class="read-card-image banner-img" role="img" aria-label="Article image" style="background-image:url('${esc(image)}')"></div>` : '';
       return `<div class="read-card-content ${image ? 'has-image' : 'no-image'}" ${action} style="cursor:pointer" tabindex="0">${imageMarkup}<div class="read-card-body"><div class="read-card-top"><small class="read-card-category">${esc((x.topic || 'AETHERIA READ').toUpperCase())}</small>${impactBadge}</div><h3 ${langAttr(x, x.title)}>${esc(x.title)}</h3>${context ? `<p class="read-card-excerpt" ${langAttr(x, context)}>${esc(context)}</p>` : ''}<div class="read-card-footer"><span class="read-card-time">${esc(timeLabel || source)}</span><div class="read-card-actions">${actionTools(x)}</div></div></div></div>`;
