@@ -1614,10 +1614,26 @@
     }
     const fxGroup = rawGroups.find(g => g.id === 'currency');
     const fxRates = (fxGroup?.items || []).filter(x => x.available !== false && x.price != null && String(x.label || '').includes('/INR'));
+    const rateMap = { INR: 1 };
+    fxRates.forEach(r => {
+      const code = String(r.label || '').replace('/INR', '').trim().toUpperCase();
+      if (code && Number.isFinite(Number(r.price)) && Number(r.price) > 0) rateMap[code] = Number(r.price);
+    });
+    const codes = Object.keys(rateMap);
+    const defaultFrom = rateMap.USD ? 'USD' : (codes.find(c => c !== 'INR') || 'INR');
+    const fromCode = rateMap[state.fxFrom] ? state.fxFrom : defaultFrom;
+    const toCode = rateMap[state.fxTo] ? state.fxTo : 'INR';
+    const amtVal = state.fxAmount != null && state.fxAmount !== '' ? state.fxAmount : '1';
+    const amtNum = Number(amtVal) || 0;
+    const converted = amtNum * (rateMap[fromCode] / rateMap[toCode]);
+    const dec = converted > 0 && converted < 1 ? 4 : 2;
+    const prefix = toCode === 'INR' ? '₹' : '';
     const convHtml = fxRates.length ? `<div class="market-converter">
-      <input type="number" id="fxConvAmount" value="${esc(state.fxAmount || '100')}" min="0" step="any" aria-label="Currency amount" />
-      <select id="fxConvCode" aria-label="Select currency">${fxRates.map(r => `<option value="${esc(r.label)}" ${state.fxCode === r.label ? 'selected' : ''}>${esc(r.label.replace('/INR', ''))}</option>`).join('')}</select>
-      <span class="market-conv-eq" id="fxConvResult">= ₹${((Number(state.fxAmount || 100) || 0) * Number((fxRates.find(r => r.label === state.fxCode) || fxRates[0]).price)).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} INR</span>
+      <input type="number" id="fxConvAmount" value="${esc(amtVal)}" min="0" step="any" aria-label="Currency amount" />
+      <select id="fxConvFrom" aria-label="From currency">${codes.map(c => `<option value="${esc(c)}" ${fromCode === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
+      <button type="button" id="fxConvSwap" class="market-mini-btn" aria-label="Swap currencies" title="Swap currencies" style="padding:4px 8px;min-width:28px;">⇄</button>
+      <select id="fxConvTo" aria-label="To currency">${codes.map(c => `<option value="${esc(c)}" ${toCode === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
+      <span class="market-conv-eq" id="fxConvResult">= ${prefix}${converted.toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec })} ${esc(toCode)}</span>
     </div>` : '';
 
     return `<div class="market-intel-strip">
@@ -1783,20 +1799,43 @@
       }
     });
     const updateConv = () => {
-      const amt = Number(board.querySelector('#fxConvAmount')?.value || 0);
-      const code = board.querySelector('#fxConvCode')?.value || '';
-      state.fxAmount = String(amt);
-      state.fxCode = code;
+      const amtRaw = board.querySelector('#fxConvAmount')?.value ?? '1';
+      const amt = Number(amtRaw) || 0;
+      const fromCode = (board.querySelector('#fxConvFrom')?.value || 'USD').toUpperCase();
+      const toCode = (board.querySelector('#fxConvTo')?.value || 'INR').toUpperCase();
+      state.fxAmount = String(amtRaw);
+      state.fxFrom = fromCode;
+      state.fxTo = toCode;
       const m = state.latestMarket || state.bootstrap?.market;
       const fxGroup = (m?.groups || []).find(g => g.id === 'currency');
-      const row = (fxGroup?.items || []).find(r => r.label === code);
+      const rateMap = { INR: 1 };
+      (fxGroup?.items || []).forEach(r => {
+        if (r.available !== false && r.price != null && String(r.label || '').includes('/INR')) {
+          const code = String(r.label).replace('/INR', '').trim().toUpperCase();
+          if (code && Number(r.price) > 0) rateMap[code] = Number(r.price);
+        }
+      });
       const out = board.querySelector('#fxConvResult');
-      if (out && row?.price != null) {
-        out.textContent = `= ₹${(amt * Number(row.price)).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} INR`;
+      if (out && rateMap[fromCode] && rateMap[toCode]) {
+        const val = amt * (rateMap[fromCode] / rateMap[toCode]);
+        const dec = val > 0 && val < 1 ? 4 : 2;
+        const prefix = toCode === 'INR' ? '₹' : '';
+        out.textContent = `= ${prefix}${val.toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec })} ${toCode}`;
       }
     };
     board.querySelector('#fxConvAmount')?.addEventListener('input', updateConv);
-    board.querySelector('#fxConvCode')?.addEventListener('change', updateConv);
+    board.querySelector('#fxConvFrom')?.addEventListener('change', updateConv);
+    board.querySelector('#fxConvTo')?.addEventListener('change', updateConv);
+    board.querySelector('#fxConvSwap')?.addEventListener('click', () => {
+      const fromEl = board.querySelector('#fxConvFrom');
+      const toEl = board.querySelector('#fxConvTo');
+      if (fromEl && toEl) {
+        const tmp = fromEl.value;
+        fromEl.value = toEl.value;
+        toEl.value = tmp;
+        updateConv();
+      }
+    });
     board.querySelector('#customizeMarketsBtn')?.addEventListener('click', () => {
       state.marketCustomizeOpen = !state.marketCustomizeOpen;
       board.innerHTML = renderLiveMarketDashboard(state.latestMarket || state.bootstrap?.market);
