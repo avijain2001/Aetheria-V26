@@ -3425,7 +3425,7 @@
     if (state.lastPushError) {
       return { state: 'provider_rejected', ready: false, label: state.lastPushError };
     }
-    return { state: 'push_ready', ready: true, label: 'Push ready on this device (background delivery unverified until tested)' };
+    return { state: 'push_ready', ready: true, label: 'Push enabled on this device' };
   }
 
   async function collectPWADiagnostics() {
@@ -4201,14 +4201,17 @@
     const readSet = getReadNotifIds();
     if (pushBar) {
       const pushInfo = getPushStatusInfo();
-      const status = pushInfo.label;
-      const btn = !window.isSecureContext
-        ? ''
-        : pushInfo.ready
+      if (pushInfo.ready) {
+        pushBar.hidden = true;
+        pushBar.innerHTML = '';
+      } else {
+        pushBar.hidden = false;
+        const btn = !window.isSecureContext
           ? ''
           : '<button type="button" class="market-mini-btn" id="drawerEnablePush">Enable Push</button>';
-      pushBar.innerHTML = `<span>${esc(status)}</span>${btn}`;
-      pushBar.querySelector('#drawerEnablePush')?.addEventListener('click', enablePriorityPushFromGesture);
+        pushBar.innerHTML = `<span>${esc(pushInfo.label)}</span>${btn}`;
+        pushBar.querySelector('#drawerEnablePush')?.addEventListener('click', enablePriorityPushFromGesture);
+      }
     }
     const briefingSource = (state.liveAlerts || []).filter(x => x.isTracked || x.isBreaking).slice(0, 3);
     const briefingText = briefingSource.length
