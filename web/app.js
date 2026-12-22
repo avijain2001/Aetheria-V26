@@ -4267,35 +4267,71 @@
     }
     const briefLens = state.notifBriefLens || 'priority';
     const allAlerts = state.liveAlerts || [];
-    const briefingSource = allAlerts.filter(x => {
-      if (briefLens === 'india') return /india|delhi|rbi|sebi|parliament|lok sabha|supreme court/i.test(`${x.tag} ${x.title} ${x.sub}`);
-      if (briefLens === 'unread') return !readSet.has(x.id);
-      return x.isTracked || x.isBreaking;
-    }).slice(0, 4);
-    const fallbackBrief = briefingSource.length ? briefingSource : (briefLens === 'priority' ? allAlerts.slice(0, 3) : []);
+    const nowSec = Math.floor(Date.now() / 1000);
+    const historyTopics = new Set(getReadingHistory().map(h => String(h.topic || '').toLowerCase()).filter(Boolean));
+    const eventById = new Map((state.bootstrap?.events || []).map(ev => [String(ev.id), ev]));
+    const isIndiaAlert = (x) => /india|delhi|rbi|sebi|parliament|lok sabha|supreme court/i.test(`${x.tag} ${x.title} ${x.sub}`);
+    const scoreBriefItem = (x) => {
+      let s = 0;
+      if (x.isBreaking) s += 40;
+      if (x.isTracked) s += 25;
+      if (!readSet.has(x.id)) s += 15;
+      const ageSec = x.at ? Math.max(0, nowSec - Number(x.at)) : 99999;
+      if (ageSec <= 7200) s += 20;
+      else if (ageSec <= 21600) s += 10;
+      const tagLower = String(x.tag || '').toLowerCase();
+      if ([...historyTopics].some(t => tagLower.includes(t))) s += 12;
+      const ev = eventById.get(String(x.id));
+      if (ev) {
+        const srcCount = Number(ev.source_count || (Array.isArray(ev.sources) ? ev.sources.length : 0) || 0);
+        if (srcCount >= 2) s += 10;
+        s += Math.min(15, Math.round(Number(ev.importance_score || 0) / 10));
+      }
+      return s;
+    };
+    const priorityPool = allAlerts.filter(x => x.isTracked || x.isBreaking);
+    const indiaPool = allAlerts.filter(isIndiaAlert);
+    const unreadPool = allAlerts.filter(x => !readSet.has(x.id));
+    const activePool = briefLens === 'india' ? indiaPool : (briefLens === 'unread' ? unreadPool : (priorityPool.length ? priorityPool : allAlerts));
+    const fallbackBrief = [...activePool].sort((a, b) => scoreBriefItem(b) - scoreBriefItem(a) || Number(b.at || 0) - Number(a.at || 0)).slice(0, 4);
     const latestBriefAt = fallbackBrief.reduce((mx, b) => Math.max(mx, Number(b.at || 0)), 0);
     const briefingStamp = latestBriefAt ? `Updated ${formatAge(latestBriefAt)}` : (state.bootstrap?.ready ? 'Monitoring live sources' : 'Live data currently unavailable');
     const briefingText = buildPresenterBriefingScript(fallbackBrief, briefingStamp);
     const lensTabs = [
-      { id: 'priority', label: 'Priority' },
-      { id: 'india', label: 'India' },
-      { id: 'unread', label: 'Unread' }
-    ].map(l => `<button type="button" class="notif-brief-lens ${briefLens === l.id ? 'active' : ''}" data-brief-lens="${l.id}">${l.label}</button>`).join('');
+      { id: 'priority', label: `Priority${priorityPool.length ? ` (${priorityPool.length})` : ''}` },
+      { id: 'india', label: `India${indiaPool.length ? ` (${indiaPool.length})` : ''}` },
+      { id: 'unread', label: `Unread${unreadPool.length ? ` (${unreadPool.length})` : ''}` }
+    ].map(l => `<button type="button" class="notif-brief-lens ${briefLens === l.id ? 'active' : ''}" data-brief-lens="${l.id}">${esc(l.label)}</button>`).join('');
+    const breakingCount = allAlerts.filter(x => x.isBreaking).length;
+    const trackedCount = allAlerts.filter(x => x.isTracked).length;
+    const intelParts = [
+      unreadPool.length ? `${unreadPool.length} unread` : '',
+      trackedCount ? `${trackedCount} tracked` : '',
+      breakingCount ? `${breakingCount} breaking` : ''
+    ].filter(Boolean);
+    const intelLine = intelParts.length ? `<div class="notif-briefing-intel">${esc(intelParts.join(' · '))}</div>` : '';
     const briefRows = fallbackBrief.length
-      ? `<div class="notif-briefing-list">${fallbackBrief.map((b, i) => `
-          <button type="button" class="notif-brief-item" data-brief-open="${esc(b.id)}">
+      ? `<div class="notif-briefing-list">${fallbackBrief.map((b, i) => {
+          const ev = eventById.get(String(b.id));
+          const srcCount = ev ? Number(ev.source_count || (Array.isArray(ev.sources) ? ev.sources.length : 0) || 0) : 0;
+          const tagLower = String(b.tag || '').toLowerCase();
+          const matchedHistory = [...historyTopics].some(t => tagLower.includes(t));
+          const smartSignal = srcCount >= 2 ? `${srcCount} sources` : (matchedHistory ? 'Matches reading' : '');
+          return `<button type="button" class="notif-brief-item" data-brief-open="${esc(b.id)}">
             <span class="notif-brief-num">0${i + 1}</span>
             <span>
               <span class="notif-brief-title"${hasDevanagari(b.title) ? ' lang="hi"' : ''}>${esc(b.title)}</span>
-              <span class="notif-brief-meta">${esc(b.tag || 'News')} · ${esc(b.at ? formatAge(b.at) : 'Live')}${!readSet.has(b.id) ? ' · Unread' : ''}</span>
+              <span class="notif-brief-meta">${esc(b.tag || 'News')} · ${esc(b.at ? formatAge(b.at) : 'Live')}${smartSignal ? ` · ${esc(smartSignal)}` : ''}${!readSet.has(b.id) ? ' · Unread' : ''}</span>
             </span>
-          </button>`).join('')}</div>`
+          </button>`;
+        }).join('')}</div>`
       : `<p class="notif-briefing-body">${esc(state.bootstrap?.ready ? 'No matching developments in this briefing lens right now.' : 'Live data currently unavailable.')}</p>`;
     const briefingCard = `<div class="notif-briefing-card">
       <div class="notif-briefing-head">
         <strong>✦ PERSONALIZED BRIEFING · ${esc(briefingStamp)}</strong>
         ${fallbackBrief.length ? `<button type="button" class="read-audio-btn" id="drawerAudioBriefBtn">${AUDIO_SVG_LISTEN}<span>Listen</span></button>` : ''}
       </div>
+      ${intelLine}
       <div class="notif-briefing-lenses">${lensTabs}</div>
       ${briefRows}
     </div>`;

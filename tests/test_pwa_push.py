@@ -457,7 +457,9 @@ def test_personalized_briefing_and_human_voice_enhancements():
     idx = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
     app_js = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
     assert ".notif-push-bar[hidden] { display: none !important; }" in idx
-    assert ".notif-brief-item" in idx
+    assert ".notif-briefing-intel" in idx
+    assert ".notif-brief-item:last-child { border-bottom: 0; }" in idx
+    assert "scoreBriefItem" in app_js
     assert "function normalizeSpeechText(" in app_js
     assert "function buildPresenterBriefingScript(" in app_js
     assert "natural|neural|online|wavenet|studio" in app_js
