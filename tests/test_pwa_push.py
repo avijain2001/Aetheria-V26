@@ -427,3 +427,13 @@ def test_ios_install_guide_and_state_machine_order():
     assert "function showIOSInstallGuide()" in app_js
     assert "How to Install" in app_js
     assert "fv.classList.add('no-image')" in app_js
+
+
+def test_devanagari_notification_typography_no_clipping():
+    idx = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+    app_js = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+    assert "Noto Serif Devanagari" in idx
+    assert ".notif-card-title:lang(hi)" in idx
+    assert ".aetheria-toast-title:lang(hi)" in idx
+    assert "line-height: 1.65 !important;" in idx
+    assert "hasDevanagari" in app_js

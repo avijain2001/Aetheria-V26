@@ -19,6 +19,7 @@
 
   const $ = id => document.getElementById(id);
   const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' }[c]));
+  const hasDevanagari = value => /[\u0900-\u097F]/.test(String(value ?? ''));
   const num = value => Number.isFinite(Number(value)) ? Number(value) : 0;
   const topicClass = value => String(value || 'world').toLowerCase().replace(/[^a-z]/g, '');
 
@@ -204,8 +205,8 @@
         <span class="aetheria-toast-kicker"><span>${icon}</span><span>${esc(label)}</span></span>
         <button type="button" class="aetheria-toast-close" aria-label="Dismiss notification">×</button>
       </div>
-      ${title ? `<div class="aetheria-toast-title">${esc(title)}</div>` : ''}
-      ${shortBody ? `<div class="aetheria-toast-body">${esc(shortBody)}</div>` : ''}
+      ${title ? `<div class="aetheria-toast-title"${hasDevanagari(title) ? ' lang="hi"' : ''}>${esc(title)}</div>` : ''}
+      ${shortBody ? `<div class="aetheria-toast-body"${hasDevanagari(shortBody) ? ' lang="hi"' : ''}>${esc(shortBody)}</div>` : ''}
       ${eventId ? `<div class="aetheria-toast-actions"><button type="button" class="aetheria-toast-btn" data-toast-open="${esc(eventId)}">Read Story →</button></div>` : ''}
       <div class="aetheria-toast-progress"></div>`;
     let timer = setTimeout(() => toast.remove(), ttl);
@@ -4283,10 +4284,12 @@
 
     listHost.innerHTML = briefingCard + (visibleItems.length ? visibleItems.map(x => {
       const unread = !readSet.has(x.id);
+      const titleLang = hasDevanagari(x.title) ? ' lang="hi"' : '';
+      const subLang = hasDevanagari(x.sub) ? ' lang="hi"' : '';
       return `<div class="notif-card-wrap"><button type="button" class="notif-card ${unread ? 'unread' : ''} ${x.isBreaking ? 'breaking' : ''}" data-notif-open="${esc(x.id)}">
         <div class="notif-card-meta"><span class="notif-card-tag">${esc(x.tag)}</span><span>${esc(x.at ? formatAge(x.at) : 'Live')}</span></div>
-        <div class="notif-card-title">${esc(x.title)}</div>
-        <div class="notif-card-sub">${esc(x.sub)}</div>
+        <div class="notif-card-title"${titleLang}>${esc(x.title)}</div>
+        <div class="notif-card-sub"${subLang}>${esc(x.sub)}</div>
       </button><button type="button" class="notif-clear-one" data-notif-clear="${esc(x.id)}" aria-label="Clear notification" title="Clear">×</button></div>`;
     }).join('') : '<div class="empty-state">No alerts in this filter.</div>');
     listHost.querySelector('#drawerAudioBriefBtn')?.addEventListener('click', (ev) => {
