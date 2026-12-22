@@ -3349,44 +3349,6 @@
     }
   }
 
-  async function sendTestPriorityAlert(deviceIdOverride) {
-    try {
-      const payload = { session: followSession() };
-      if (deviceIdOverride && typeof deviceIdOverride === 'string') {
-        payload.deviceId = deviceIdOverride;
-      } else {
-        const reg = state.swReg || await navigator.serviceWorker.ready;
-        let sub = await reg.pushManager.getSubscription();
-        if (!sub) {
-          const ok = await enablePriorityPushFromGesture();
-          if (!ok) return;
-          sub = await reg.pushManager.getSubscription();
-        }
-        if (!sub) return;
-        payload.subscription = sub.toJSON();
-      }
-      const res = await fetch('/api/push/test', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-        body: JSON.stringify(payload)
-      }).then(r => r.json());
-      state.pushDevices = null;
-      if (res?.ok && res?.acceptedByProvider) {
-        state.lastPushError = '';
-        const statusTxt = res.status ? ` (HTTP ${res.status})` : '';
-        announceAction(`Accepted by push provider${statusTxt}. Check your device for system notification.`, 'info');
-      } else {
-        const errDetail = res?.detail ? `: ${res.detail}` : '';
-        const statusTxt = res?.status ? ` (HTTP ${res.status})` : '';
-        state.lastPushError = `Provider rejected${statusTxt}${errDetail}`;
-        announceAction(`Delivery failed${statusTxt}${errDetail}`, 'error');
-      }
-      if ($('notifSettingsView')?.offsetParent !== null) renderNotifSettings();
-    } catch (_) {
-      announceAction('Unable to dispatch test alert.', 'error');
-    }
-  }
-
   async function toggleTopicTracking(topic) {
     state.topicToggleBusy = state.topicToggleBusy || {};
     if (state.topicToggleBusy[topic]) return;
@@ -3490,7 +3452,6 @@
       localSub: false,
       vapidMatch: false,
       backendDevices: 0,
-      lastTestDispatch: state.lastPushTestResult || 'Not tested in this session',
       physicalBackgroundVerified: 'Unverified (test on installed Home Screen app while backgrounded)',
       statusState: getPushStatusInfo().label
     };
@@ -3539,7 +3500,7 @@
     }).join('');
 
     const actionBtn = pushInfo.ready
-      ? `<button type="button" class="priority-alert-btn secondary" data-test-push="1">Test Alert</button>`
+      ? ''
       : `<button type="button" class="priority-alert-btn" data-enable-push="1">Enable Priority Alerts</button>`;
     const prefsBtn = `<button type="button" class="priority-alert-btn secondary" data-open-notif-settings="1">Alert Settings</button>`;
 
@@ -3561,14 +3522,6 @@
       btn.addEventListener('click', (e) => {
         e.preventDefault();
         enablePriorityPushFromGesture();
-      });
-    });
-    root.querySelectorAll('[data-test-push]').forEach(btn => {
-      if (btn.dataset.boundTestPush) return;
-      btn.dataset.boundTestPush = '1';
-      btn.addEventListener('click', (e) => {
-        e.preventDefault();
-        sendTestPriorityAlert();
       });
     });
     root.querySelectorAll('[data-open-notif-settings]').forEach(btn => {
@@ -3983,7 +3936,7 @@
     const pushBtn = !window.isSecureContext || (isIOS() && !isStandaloneMode()) || !pushSupported || perm === 'unsupported'
       ? ''
       : perm === 'granted' && state.pushSubscribed
-      ? '<div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="market-mini-btn" id="settingsTestPush">Send Test Notification</button><button type="button" class="market-mini-btn" id="settingsDisablePush">Disable</button></div>'
+      ? '<button type="button" class="market-mini-btn" id="settingsDisablePush">Disable</button>'
       : '<button type="button" class="market-mini-btn" id="settingsEnablePush">Enable Push</button>';
 
     const devicesList = Array.isArray(state.pushDevices) ? state.pushDevices : [];
@@ -4001,7 +3954,6 @@
                 <small>${esc(d.platform || 'unknown')} · ${esc(statusLabel)}</small>
               </div>
               <div class="notif-topic-pref-right" style="gap:6px;">
-                <button type="button" class="market-mini-btn" data-test-device="${esc(d.deviceId)}">Test</button>
                 <button type="button" class="market-mini-btn" data-remove-device="${esc(d.deviceId)}">Remove</button>
               </div>
             </div>
@@ -4071,7 +4023,6 @@
         `VAPID Public Key: ${d.vapidConfigured ? 'configured' : 'missing'} (Match: ${d.vapidMatch})`,
         `Device Subscription: ${d.localSub}`,
         `Backend Registration: ${d.backendDevices} device(s)`,
-        `Last Test Dispatch: ${d.lastTestDispatch}`,
         `Background Verification: ${d.physicalBackgroundVerified}`,
         `Last Checked: ${d.checkedAt}`
       ];
@@ -4082,7 +4033,7 @@
           <div>HTTPS: ${esc(String(d.secureContext))} · Manifest: ${esc(String(d.manifestValid))} · SW: ${esc(d.swRegistered ? d.swState : 'none')}</div>
           <div>Notification: ${esc(d.permission)} · PushManager: ${esc(String(d.pushManager))} · Sub: ${esc(String(d.localSub))}</div>
           <div>VAPID: ${esc(d.vapidConfigured ? 'OK' : 'Missing')} (Match: ${esc(String(d.vapidMatch))}) · Backend devices: ${esc(String(d.backendDevices))}</div>
-          <div style="font-size:10.5px;opacity:0.8;">Last test: ${esc(d.lastTestDispatch)} · Checked: ${esc(d.checkedAt)}</div>
+          <div style="font-size:10.5px;opacity:0.8;">Checked: ${esc(d.checkedAt)}</div>
           ${isIOS() && !d.standalone ? '<div style="margin-top:4px;padding:6px 8px;border-radius:8px;background:var(--accent-soft);color:var(--ink);"><strong>iPhone Setup:</strong> Safari → Share → Add to Home Screen → Open as Web App → Add → Launch from Home Screen → Enable Push.</div>' : ''}
           <details style="margin-top:4px;"><summary style="cursor:pointer;">Technical details</summary><pre style="margin:6px 0 0;white-space:pre-wrap;font-size:10.5px;">${esc(lines.join('\n'))}</pre></details>
         </div>
@@ -4139,11 +4090,7 @@
     });
 
     host.querySelector('#settingsEnablePush')?.addEventListener('click', enablePriorityPushFromGesture);
-    host.querySelector('#settingsTestPush')?.addEventListener('click', () => sendTestPriorityAlert());
     host.querySelector('#settingsDisablePush')?.addEventListener('click', disablePriorityPush);
-    host.querySelectorAll('[data-test-device]').forEach(btn => {
-      btn.addEventListener('click', () => sendTestPriorityAlert(btn.dataset.testDevice));
-    });
     host.querySelectorAll('[data-remove-device]').forEach(btn => {
       btn.addEventListener('click', async () => {
         const deviceId = btn.dataset.removeDevice;
@@ -4258,11 +4205,10 @@
       const btn = !window.isSecureContext
         ? ''
         : pushInfo.ready
-          ? '<button type="button" class="market-mini-btn" id="drawerTestPush">Test</button>'
+          ? ''
           : '<button type="button" class="market-mini-btn" id="drawerEnablePush">Enable Push</button>';
       pushBar.innerHTML = `<span>${esc(status)}</span>${btn}`;
       pushBar.querySelector('#drawerEnablePush')?.addEventListener('click', enablePriorityPushFromGesture);
-      pushBar.querySelector('#drawerTestPush')?.addEventListener('click', sendTestPriorityAlert);
     }
     const briefingSource = (state.liveAlerts || []).filter(x => x.isTracked || x.isBreaking).slice(0, 3);
     const briefingText = briefingSource.length

@@ -50,7 +50,6 @@ DB_FILE = Path(os.environ.get("AETHERIA_DB", str(DATA_DIR / "aetheria.db"))).exp
 HOST = os.environ.get("AETHERIA_HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", os.environ.get("AETHERIA_PORT", "8000")))
 VERSION = "V26.0"
-_PUSH_TEST_RATE = {}
 USER_AGENT = os.environ.get("AETHERIA_USER_AGENT", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Aetheria/26.0 world-intelligence")
 RESOURCE_PROFILE = os.environ.get("AETHERIA_RESOURCE_PROFILE", "").strip().lower()
 _PROFILE_DEFAULTS = {
@@ -5378,69 +5377,6 @@ class Handler(BaseHTTPRequestHandler):
                     finally:
                         con.close()
                 self.send_json(200, {"ok": True, "removed": removed}); return
-            except Exception as exc:
-                self.send_json(500, {"ok": False, "error": str(exc)}); return
-        if path=="/api/push/test":
-            try:
-                n=int(self.headers.get("Content-Length","0"))
-                data=json.loads(self.rfile.read(n) or b"{}")
-                sub=data.get("subscription") or {}
-                ep=str(sub.get("endpoint") or "").strip()
-                dev_id=str(data.get("deviceId") or "").strip()
-                sess=str(data.get("session") or "").strip()
-                if not sess:
-                    self.send_json(400, {"ok": False, "error": "session is required"}); return
-                rl_key = f"push_test:{sess}"
-                now_ts = now()
-                recent = [t for t in _PUSH_TEST_RATE.get(rl_key, []) if (now_ts - t) < 300]
-                if len(recent) >= 5:
-                    self.send_json(429, {"ok": False, "error": "Too many test alerts; please wait a few minutes"}); return
-                with DB_LOCK:
-                    con=db()
-                    try:
-                        if ep:
-                            row=con.execute(
-                                "SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE endpoint=? AND session=?",
-                                (ep, sess),
-                            ).fetchone()
-                        elif dev_id:
-                            row=con.execute(
-                                "SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE device_id=? AND session=?",
-                                (dev_id, sess),
-                            ).fetchone()
-                        else:
-                            row=None
-                    finally:
-                        con.close()
-                if not row:
-                    self.send_json(403, {"ok": False, "error": "Registered push subscription for this session not found"}); return
-                ep=str(row["endpoint"] or "").strip()
-                sub={"endpoint": ep, "keys": {"p256dh": row["p256dh"], "auth": row["auth"]}}
-                recent.append(now_ts)
-                _PUSH_TEST_RATE[rl_key] = recent
-                if not ep:
-                    self.send_json(400, {"ok": False, "error": "subscription required"}); return
-                now_ts = now()
-                last_test = float(getattr(server_push_test_rate := globals().setdefault("_PUSH_TEST_RATE", {}), "get", lambda *a: 0)(ep) or 0)
-                if (now_ts - last_test) < 5.0:
-                    self.send_json(429, {"ok": False, "error": "Please wait 5 seconds between test notifications."}); return
-                server_push_test_rate[ep] = now_ts
-                payload={
-                    "title": "Aetheria · Test Notification",
-                    "body": "Test push accepted by provider. Tapping opens Aetheria.",
-                    "icon": "/icon-192.png",
-                    "badge": "/icon-192.png",
-                    "tag": f"aetheria-test-{int(now_ts)}",
-                    "data": {"url": "/#Follow-up", "topic": "Test", "isTest": True}
-                }
-                ok, status, detail=push_service.send_web_push(sub, payload)
-                with DB_LOCK:
-                    con=db()
-                    try:
-                        push_service.record_dispatch_result(con, ep, ok, status, detail)
-                    finally:
-                        con.close()
-                self.send_json(200 if ok else 502, {"ok": ok, "acceptedByProvider": ok, "status": status, "detail": detail, "expired": status in (404, 410)}); return
             except Exception as exc:
                 self.send_json(500, {"ok": False, "error": str(exc)}); return
         if path=="/api/push/ack":

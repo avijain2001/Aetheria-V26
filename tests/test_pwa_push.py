@@ -437,3 +437,17 @@ def test_devanagari_notification_typography_no_clipping():
     assert ".aetheria-toast-title:lang(hi)" in idx
     assert "line-height: 1.65 !important;" in idx
     assert "hasDevanagari" in app_js
+
+
+def test_test_notification_removed_and_electric_editorial_tokens_present():
+    srv = (ROOT / "server.py").read_text(encoding="utf-8")
+    app_js = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+    styles_css = (ROOT / "web" / "styles.css").read_text(encoding="utf-8")
+    assert "/api/push/test" not in srv
+    assert "_PUSH_TEST_RATE" not in srv
+    assert "sendTestPriorityAlert" not in app_js
+    assert "settingsTestPush" not in app_js
+    assert "drawerTestPush" not in app_js
+    assert "/api/push/subscribe" in srv and "process_push_outbox" in srv
+    assert '[data-theme="electric-editorial"]' in styles_css
+    assert '[data-theme="electric-editorial"][data-mode="light"]' in styles_css

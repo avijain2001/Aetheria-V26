@@ -4718,14 +4718,14 @@ html[data-theme="electric-editorial"][data-mode="light"] body,
 body[data-theme="electric-editorial"][data-resolved-mode="light"],
 html[data-theme="electric-editorial"][data-resolved-mode="light"] body {
   --bg: #F7F8FC;
-  --bg-gradient: linear-gradient(180deg, #F7F8FC 0%, #F1F3FA 100%);
+  --bg-gradient: linear-gradient(180deg, #F7F8FC 0%, #EFF1FA 100%);
   --panel: #FFFFFF;
   --panel-solid: #FFFFFF;
   --panel-hover: rgba(59, 54, 245, 0.05);
   --ink: #17172A;
   --ink-muted: #55566A;
   --line: rgba(23, 23, 42, 0.12);
-  --line-strong: rgba(23, 23, 42, 0.22);
+  --line-strong: rgba(59, 54, 245, 0.28);
   --accent: #3B36F5;
   --accent-soft: rgba(59, 54, 245, 0.10);
   --accent-glow: rgba(59, 54, 245, 0.20);
@@ -4733,6 +4733,71 @@ html[data-theme="electric-editorial"][data-resolved-mode="light"] body {
   --red: #FF5B4D;
   --citrus: #D7F45B;
   --citrus-ink: #17172A;
+}
+
+/* Electric Editorial: Distinctive Modern Broadsheet × Global Intelligence Journal styling */
+html[data-theme="electric-editorial"] body {
+  background: var(--bg-gradient, var(--bg)) !important;
+  color: var(--ink) !important;
+}
+html[data-theme="electric-editorial"] .topbar {
+  background: var(--panel-solid) !important;
+  border-bottom: 2px solid var(--accent) !important;
+}
+html[data-theme="electric-editorial"] .nav button.active {
+  background: var(--accent) !important;
+  color: #FFFFFF !important;
+  border-color: var(--accent) !important;
+}
+html[data-theme="electric-editorial"] .market-pulse {
+  background: var(--panel-solid) !important;
+  border: 1px solid var(--line-strong) !important;
+  border-left: 4px solid var(--accent) !important;
+}
+html[data-theme="electric-editorial"] .related-banner {
+  background: var(--panel-solid) !important;
+  border: 1px solid var(--line-strong) !important;
+  border-left: 4px solid var(--coral) !important;
+}
+html[data-theme="electric-editorial"] .banner-tag {
+  background: var(--citrus) !important;
+  color: var(--citrus-ink, #17172A) !important;
+  padding: 2px 8px !important;
+  border-radius: 999px !important;
+}
+html[data-theme="electric-editorial"] .hero-card,
+html[data-theme="electric-editorial"] .info-card,
+html[data-theme="electric-editorial"] .changed-card,
+html[data-theme="electric-editorial"] .latest-card,
+html[data-theme="electric-editorial"] .topic-priority-card,
+html[data-theme="electric-editorial"] .bottom-nav {
+  background: var(--panel-solid) !important;
+  border-color: var(--line-strong) !important;
+}
+html[data-theme="electric-editorial"] .hero-card {
+  border-top: 3px solid var(--accent) !important;
+}
+html[data-theme="electric-editorial"] .visual-tag-top {
+  background: var(--citrus) !important;
+  color: var(--citrus-ink, #17172A) !important;
+  border-color: var(--citrus) !important;
+}
+html[data-theme="electric-editorial"] .btn-primary,
+html[data-theme="electric-editorial"] .priority-alert-btn:not(.secondary) {
+  background: var(--accent) !important;
+  color: #FFFFFF !important;
+  border-color: var(--accent) !important;
+}
+html[data-theme="electric-editorial"] .bottom-nav button.active {
+  background: var(--accent-soft) !important;
+  color: var(--accent) !important;
+}
+html[data-theme="electric-editorial"] .pulse-label {
+  color: var(--coral) !important;
+}
+html[data-theme="electric-editorial"] .section-kicker,
+html[data-theme="electric-editorial"] .panel-kicker {
+  color: var(--accent) !important;
 }
 
 .sw-slate { background: linear-gradient(135deg, #1a1d22 50%, #38bdf8 50%) !important; border: 2px solid #0284c7 !important; }
@@ -6548,6 +6613,6 @@ body[data-font="serif"] .latest-main, body[data-font="serif"] .notif-card {
   <div class="audio-player-progress"><div id="audioBarFill"></div></div>
 </div>
 
-<script src="/app.js?v=41.0" defer></script>
+<script src="/app.js?v=42.0" defer></script>
 </body>
 </html>
