@@ -529,3 +529,10 @@ def test_open_story_uses_valid_response_variable():
     app_js = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
     assert "const prov = d.provenance || {};" in app_js
     assert "data.provenance" not in app_js
+
+
+def test_story_stack_freshness_and_important_fluff_isolation():
+    srv = (ROOT / "server.py").read_text(encoding="utf-8")
+    assert 'max_age = 86400 if lane == "story_stack" else 172800' in srv
+    assert 'if lane == "important":' in srv
+    assert "santa tracker" in srv

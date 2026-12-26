@@ -2304,10 +2304,10 @@ def _editorial_lane_score(item,lane,at=None):
     sources_cnt = max(int(f["raw"].get("source_count") or f["obj"].get("sources") or 1), 1)
     cross_source_boost = 0.22 * min(1.0, math.log1p(sources_cnt) / math.log(5.0)) * f["freshness"]
     if lane in ("story_stack","topic"):
-        # Consequence anchors the score; multi-source corroboration, recency, breaking surges and cross-source breadth modify its value.
-        breaking_surge = 0.14 * max(0.0, 1.0 - f["age_hours"] / 3.0) if (f["urgency"] >= 0.40 or f["raw"].get("is_flash") or f["obj"].get("is_flash") or f["age_hours"] <= 2.0) else 0.0
-        return (0.30 * f["significance"] + 0.20 * f["impact"] + 0.22 * f["support"] +
-                0.14 * f["freshness"] + 0.08 * f["momentum"] + breaking_surge + cross_source_boost)
+        # Consequence anchors the score; freshness & breaking surges ensure the Stack leads with current developments.
+        breaking_surge = 0.20 * max(0.0, 1.0 - f["age_hours"] / 6.0) if (f["urgency"] >= 0.35 or f["raw"].get("is_flash") or f["obj"].get("is_flash") or f["age_hours"] <= 6.0) else 0.0
+        return (0.24 * f["significance"] + 0.16 * f["impact"] + 0.16 * f["support"] +
+                0.26 * f["freshness"] + 0.08 * f["momentum"] + breaking_surge + cross_source_boost)
     if lane=="developing":
         return .52*f["development"]+.18*f["significance"]+.15*f["support"]+.09*f["urgency"]+.06*f["freshness"] + cross_source_boost * 0.5
     if lane=="india":
@@ -2367,8 +2367,22 @@ def editorial_select(items,lane,limit=10,exclude_ids=None,minimum=0.0):
         eff_ts=pub_ts or float(obj.get("last_seen") or 0.0)
         last_chg=float(obj.get("last_change") or 0.0)
         has_fresh_change=(last_chg > pub_ts + 1800) and ((at - last_chg) <= 86400)
-        if lane in {"story_stack","india","read","developing","changed"} and eff_ts > 0 and (at - eff_ts) > 172800 and not has_fresh_change:
+        max_age = 86400 if lane == "story_stack" else 172800
+        if lane in {"story_stack","india","read","developing","changed"} and eff_ts > 0 and (at - eff_ts) > max_age and not has_fresh_change:
             continue
+        title_lower = str(obj.get("title") or "").lower()
+        if lane in {"story_stack", "important"} and any(fluff in title_lower for fluff in ("santa tracker", "horoscope", "crossword", "wordle", "zodiac")):
+            continue
+        if lane == "important":
+            conseq_sig = max(f["impact"], f["financial"], f["geopolitical"], f["social"], f["supply"], f["india"])
+            if f["significance"] < 0.40 or (conseq_sig < 0.28 and f["corroboration"] < 0.35):
+                continue
+            if f["obj"].get("topic") in {"Entertainment", "Culture", "Travel", "Property", "Local", "Sports"}:
+                if max(f["financial"], f["geopolitical"], f["social"]) < 0.50 and f["significance"] < 0.65:
+                    continue
+        if lane == "story_stack" and f["obj"].get("topic") in {"Entertainment", "Culture", "Travel", "Property"}:
+            if f["significance"] < 0.50 and max(f["financial"], f["geopolitical"], f["social"]) < 0.40:
+                continue
         if lane=="india" and (f["india"]<INDIA_RELEVANCE_THRESHOLD or f["india_direct_or_material"]<INDIA_RELEVANCE_THRESHOLD): continue
         if lane=="world" and f["world"]<WORLD_RELEVANCE_THRESHOLD: continue
         if lane=="world":

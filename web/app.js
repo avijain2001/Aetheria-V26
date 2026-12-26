@@ -2116,7 +2116,7 @@
       return;
     }
     const h = state.bootstrap?.home || {};
-    const pool = [...(h.read_next || []), ...(h.important || []), ...(h.emerging || []), ...(state.bootstrap?.latest || [])];
+    const pool = [...(h.read_next || []), ...(h.important || []), ...(h.impact || []), ...(h.emerging || []), ...(state.bootstrap?.latest || [])];
     const seen = new Set();
     const rows = pool.filter(x => {
       const id = String(x?.id || x?.event_id || '');
@@ -2124,16 +2124,20 @@
       x.id = id;
       seen.add(id);
       return true;
+    }).sort((a, b) => {
+      const sa = (storyImpactScore(a) * 1.2) + (Number(a.source_count || a.sources || 1) * 8);
+      const sb = (storyImpactScore(b) * 1.2) + (Number(b.source_count || b.sources || 1) * 8);
+      return sb - sa || Number(b.latest_published || b.published || b.last_seen || 0) - Number(a.latest_published || a.published || a.last_seen || 0);
     });
 
+    const isImpactRow = x => storyImpactScore(x) >= 50;
+    const isMultiRow = x => Number(x.source_count || x.sources || 1) >= 3;
+    const isIndiaRow = x => String(x.topic || '').toLowerCase() === 'india' || Number(x.india_relevance || 0) >= 0.25;
     const filter = state.readFilter || 'all';
     const filtered = rows.filter(x => {
-      const score = storyImpactScore(x);
-      const srcs = Number(x.source_count || x.sources || 1);
-      const isIndia = String(x.topic || '').toLowerCase() === 'india' || Number(x.india_relevance || 0) >= 0.25;
-      if (filter === 'impact') return score >= 50;
-      if (filter === 'multisource') return srcs >= 3;
-      if (filter === 'india') return isIndia;
+      if (filter === 'impact') return isImpactRow(x);
+      if (filter === 'multisource') return isMultiRow(x);
+      if (filter === 'india') return isIndiaRow(x);
       return true;
     });
 
@@ -2175,7 +2179,12 @@
         <div><small>ACTIVE ENTITIES &amp; STAKEHOLDERS</small><div class="read-ai-pills">${topEntities.map(([e, c]) => `<button type="button" class="read-actor-chip" data-read-entity="${esc(e)}">${esc(e)}</button>`).join('') || '<span>Extracting…</span>'}</div></div>
       </div>
       <div class="read-filter-bar">
-        ${[['all', 'All Dossiers'], ['impact', 'High Impact (50+)'], ['multisource', 'Multi-Source (3+)'], ['india', 'India Focus']].map(([k, lbl]) => `<button type="button" class="notif-tab ${filter === k ? 'active' : ''}" data-read-filter="${k}">${lbl}</button>`).join('')}
+        ${[
+          ['all', `All Dossiers (${rows.length})`],
+          ['impact', `High Impact (${rows.filter(isImpactRow).length})`],
+          ['multisource', `Multi-Source (${rows.filter(isMultiRow).length})`],
+          ['india', `India Focus (${rows.filter(isIndiaRow).length})`]
+        ].map(([k, lbl]) => `<button type="button" class="notif-tab ${filter === k ? 'active' : ''}" data-read-filter="${k}">${esc(lbl)}</button>`).join('')}
       </div>
     </section>`;
 
@@ -2185,12 +2194,17 @@
       const pub = x.latest_published || x.published || x.last_seen;
       const summary = String(x.description || x.reason || '').trim();
       const domain = String(x.latest_domain || x.domain || '').trim();
+      const statusTxt = String(x.status || (srcs >= 2 ? 'CORROBORATED' : 'REPORTED')).toUpperCase();
+      const isIndia = isIndiaRow(x);
       return `<article class="read-dossier-card" data-open-event="${esc(x.id || '')}" tabindex="0" role="button">
         <div class="read-dossier-top">
-          <span class="latest-cat ${topicClass(x.topic)}">${esc((x.topic || 'WORLD').toUpperCase())}</span>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span class="latest-cat ${topicClass(x.topic)}">${esc((x.topic || 'WORLD').toUpperCase())}</span>
+            ${isIndia ? '<span class="read-india-badge">INDIA</span>' : ''}
+          </div>
           <div class="read-dossier-badges">
             ${score > 0 ? `<span class="read-dossier-score">Impact ${score}</span>` : ''}
-            <span class="read-dossier-srcs">${srcs} source${srcs === 1 ? '' : 's'}</span>
+            <span class="read-dossier-srcs">${srcs} source${srcs === 1 ? '' : 's'} · ${esc(statusTxt)}</span>
           </div>
         </div>
         <h3 ${langAttr(x, x.title)}>${esc(x.title)}</h3>
