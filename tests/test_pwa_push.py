@@ -538,5 +538,5 @@ def test_story_stack_freshness_and_important_fluff_isolation():
     assert 'max_age = 86400 if lane == "story_stack" else 172800' in srv
     assert 'if lane == "important":' in srv
     assert "santa tracker" in srv
-    assert ".read-ledger-row" in idx
-    assert "read-lead-feature" in app_js
+    assert ".read-ai-synthesis" in idx
+    assert "LEAD DOSSIER" in app_js

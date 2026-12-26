@@ -2168,15 +2168,16 @@
 
     const synthesisCard = `<section class="read-ai-synthesis">
       <div class="read-ai-syn-head">
-        <div><span class="panel-kicker">LIVE AI SYNTHESIS</span><h2>Cross-Story Intelligence Brief</h2></div>
-        <div style="display:flex;align-items:center;gap:8px;">
-          <button type="button" class="read-audio-btn" id="readAudioBtn">${AUDIO_SVG_LISTEN}<span>Listen</span></button>
-          <span class="read-ai-syn-stat">${rows.length} stories · ${totalSources} corroborating reports</span>
+        <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;">
+          <span class="panel-kicker">LIVE AI SYNTHESIS</span>
+          <h2>Cross-Story Intelligence Brief</h2>
+          <span class="read-ai-syn-stat">· ${rows.length} stories · ${totalSources} reports</span>
         </div>
+        <button type="button" class="read-audio-btn" id="readAudioBtn">${AUDIO_SVG_LISTEN}<span>Listen</span></button>
       </div>
       <div class="read-ai-syn-grid">
-        <div><small>DOMINANT COVERAGE CLUSTERS</small><div class="read-ai-pills">${topTopics.map(([t, c]) => `<button type="button" class="read-actor-chip" data-route="${esc(ROUTES.includes(t) ? t : 'Latest')}">${esc(t)} (${c})</button>`).join('') || '<span>Indexing…</span>'}</div></div>
-        <div><small>ACTIVE ENTITIES &amp; STAKEHOLDERS</small><div class="read-ai-pills">${topEntities.map(([e, c]) => `<button type="button" class="read-actor-chip" data-read-entity="${esc(e)}">${esc(e)}</button>`).join('') || '<span>Extracting…</span>'}</div></div>
+        <div><small>CLUSTERS:</small><div class="read-ai-pills">${topTopics.map(([t, c]) => `<button type="button" class="read-actor-chip" data-route="${esc(ROUTES.includes(t) ? t : 'Latest')}">${esc(t)} (${c})</button>`).join('') || '<span>Indexing…</span>'}</div></div>
+        <div><small>ENTITIES:</small><div class="read-ai-pills">${topEntities.slice(0, 5).map(([e]) => `<button type="button" class="read-actor-chip" data-read-entity="${esc(e)}">${esc(e)}</button>`).join('') || '<span>Extracting…</span>'}</div></div>
       </div>
       <div class="read-filter-bar">
         ${[
@@ -2189,57 +2190,37 @@
     </section>`;
 
     const itemsToShow = filtered.slice(0, 24);
-    const leadItem = itemsToShow[0] || null;
-    const ledgerItems = itemsToShow.slice(1);
-    const leadHtml = leadItem ? (() => {
-      const score = storyImpactScore(leadItem);
-      const srcs = Number(leadItem.source_count || leadItem.sources || 1);
-      const pub = leadItem.latest_published || leadItem.published || leadItem.last_seen;
-      const summary = String(leadItem.description || leadItem.reason || '').trim();
-      const domain = String(leadItem.latest_domain || leadItem.domain || '').trim();
-      const statusTxt = String(leadItem.status || (srcs >= 2 ? 'CORROBORATED' : 'REPORTED')).toUpperCase();
-      return `<article class="read-lead-feature" data-open-event="${esc(leadItem.id || '')}" tabindex="0" role="button">
-        <div class="read-lead-meta">
-          <span class="latest-cat ${topicClass(leadItem.topic)}">${esc((leadItem.topic || 'WORLD').toUpperCase())}</span>
-          ${isIndiaRow(leadItem) ? '<span class="read-india-badge">INDIA</span>' : ''}
-          <span>LEAD DOSSIER</span>
-          ${score > 0 ? `<span class="read-dossier-score">Impact ${score}</span>` : ''}
-          <span>${srcs} source${srcs === 1 ? '' : 's'} · ${esc(statusTxt)}</span>
-        </div>
-        <h2 ${langAttr(leadItem, leadItem.title)}>${esc(leadItem.title)}</h2>
-        ${summary ? `<p ${langAttr(leadItem, summary)}>${esc(summary)}</p>` : ''}
-        <div class="read-lead-foot">
-          <span>${esc([domain, pub ? formatAge(pub) : ''].filter(Boolean).join(' · '))}</span>
-          <span class="read-ledger-action">Open Lead Dossier →</span>
-        </div>
-      </article>`;
-    })() : '';
-
-    const ledgerHtml = itemsToShow.length ? (ledgerItems.length ? `<div class="read-ledger" role="list">${ledgerItems.map((x, idx) => {
+    const ledgerHtml = `<div class="latest-card">${itemsToShow.length ? itemsToShow.map((x, idx) => {
       const score = storyImpactScore(x);
       const srcs = Number(x.source_count || x.sources || 1);
       const pub = x.latest_published || x.published || x.last_seen;
       const summary = String(x.description || x.reason || '').trim();
       const domain = String(x.latest_domain || x.domain || '').trim();
       const statusTxt = String(x.status || (srcs >= 2 ? 'CORROBORATED' : 'REPORTED')).toUpperCase();
-      return `<article class="read-ledger-row" data-open-event="${esc(x.id || '')}" tabindex="0" role="listitem">
-        <div class="read-ledger-rank">
-          <strong>${String(idx + 2).padStart(2, '0')}</strong>
-          ${score > 0 ? `<small>IMP ${score}</small>` : ''}
-        </div>
-        <div class="read-ledger-main">
-          <div class="read-ledger-kicker">
+      const image = x.image_url ? `<img src="${esc(x.image_url)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove();this.parentElement.classList.add('empty')">` : '';
+      const metaLine = [
+        idx === 0 ? 'LEAD DOSSIER' : '',
+        score > 0 ? `Impact ${score}` : '',
+        `${srcs} source${srcs === 1 ? '' : 's'}`,
+        statusTxt,
+        domain,
+        pub ? formatAge(pub) : ''
+      ].filter(Boolean).join(' · ');
+      return `<article class="latest-row ${idx === 0 ? 'featured' : ''}" data-open-event="${esc(x.id || '')}">
+        ${clockMarkup(x.latest_published || x.published, x.last_seen)}
+        <div class="latest-thumb-slot ${image ? '' : 'empty'}">${image}</div>
+        <div class="latest-main">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
             <span class="latest-cat ${topicClass(x.topic)}">${esc((x.topic || 'WORLD').toUpperCase())}</span>
             ${isIndiaRow(x) ? '<span class="read-india-badge">INDIA</span>' : ''}
-            <span>${srcs} source${srcs === 1 ? '' : 's'} · ${esc(statusTxt)}</span>
-            ${domain || pub ? `<span>· ${esc([domain, pub ? formatAge(pub) : ''].filter(Boolean).join(' · '))}</span>` : ''}
           </div>
           <h3 ${langAttr(x, x.title)}>${esc(x.title)}</h3>
-          ${summary ? `<p class="read-ledger-summary" ${langAttr(x, summary)}>${esc(summary)}</p>` : ''}
+          <p>${esc(summary || metaLine)}</p>
+          <p style="font-size:11px;color:var(--ink-muted);margin-top:2px;">${esc(metaLine)}</p>
         </div>
-        <span class="read-ledger-action">Open →</span>
+        <div class="latest-actions">${actionTools(x)}<button class="latest-arrow" type="button" aria-label="Open dossier" title="Open dossier">↗</button></div>
       </article>`;
-    }).join('')}</div>` : '') : '<div class="empty-state">No dossiers match this filter right now.</div>';
+    }).join('') : '<div class="empty-state">No dossiers match this filter right now.</div>'}</div>`;
 
     const history = getReadingHistory();
     const historyHtml = history.length ? `<section class="read-history-strip">
@@ -2270,7 +2251,7 @@
       <div class="read-assistant-answer" id="globalAssistantAnswer" hidden></div>
     </section>`;
 
-    $('mainView').innerHTML = `<section class="route-page"><div class="section-heading"><div><span class="section-kicker">AETHERIA READ</span><h1>Aetheria Read</h1><p class="route-sub">AI-synthesized dossiers, cross-desk verification, and deep context across active developments.</p></div></div>${synthesisCard}${leadHtml}${ledgerHtml}${assistantHtml}${historyHtml}</section>`;
+    $('mainView').innerHTML = `<section class="route-page"><div class="section-heading"><div><span class="section-kicker">AETHERIA READ</span><h1>Aetheria Read</h1><p class="route-sub">AI-synthesized dossiers, cross-desk verification, and deep context across active developments.</p></div></div>${synthesisCard}${ledgerHtml}${assistantHtml}${historyHtml}</section>`;
     const answerGlobalQ = (qRaw) => {
       const q = String(qRaw || '').trim();
       const box = $('globalAssistantAnswer');
