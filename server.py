@@ -4652,8 +4652,13 @@ def search_events(query,limit=60,filters=None):
             " ".join(str(x) for x in (e.get("key_phrases") or [])),
         ]).lower()
         if q_lower in hay or any(t in hay for t in terms):
+            title_l = str(e.get("title") or "").lower()
             hits=sum(1 for t in terms if t in hay) + (3 if q_lower in hay else 0)
-            score=hits*25 + float((e.get("intelligence") or {}).get("confidence") or 0.5)*40 + float((e.get("intelligence") or {}).get("impact") or 0.5)*35
+            title_hits=sum(1 for t in terms if t in title_l) + (2 if q_lower in title_l else 0)
+            ev_ts = float(e.get("latest_published") or e.get("published") or e.get("last_seen") or 0)
+            age_h = max(0.0, (now() - ev_ts) / 3600.0) if ev_ts > 0 else 999.0
+            recency_boost = 25.0 if age_h <= 6 else (15.0 if age_h <= 24 else (8.0 if age_h <= 72 else 0.0))
+            score=hits*25 + title_hits*30 + recency_boost + float((e.get("intelligence") or {}).get("confidence") or 0.5)*40 + float((e.get("intelligence") or {}).get("impact") or 0.5)*35
             ec=dict(e)
             ec["score"]=round(score,1)
             results_map[eid]=ec

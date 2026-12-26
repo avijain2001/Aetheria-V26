@@ -1576,7 +1576,7 @@
       const image = a.image_url ? `<img src="${esc(a.image_url)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove();this.parentElement.classList.add('empty')">` : '';
       const impact = Number(a?.event?.significance);
       const scoreClass = impact >= 0.70 ? 'impact-high' : impact >= 0.40 ? 'impact-medium' : 'impact-low';
-      const impactBadge = Number.isFinite(impact) && impact > 0 ? `<span class="impact-icon ${scoreClass}" style="display:inline-grid; width:22px; height:22px; border-radius:50%; margin-left:8px; border:1px solid var(--line-2); background:var(--surface); vertical-align:middle;" title="Impact ${Math.round(impact * 100)}/100"><span class="impact-inline-score" style="font-size:10px;">${Math.round(impact * 100)}</span></span>` : '';
+      const impactBadge = Number.isFinite(impact) && impact > 0 ? `<span class="impact-icon ${scoreClass}" style="display:inline-grid; width:24px; height:24px; border-radius:7px; margin-left:8px; vertical-align:middle;" title="Impact ${Math.round(impact * 100)}/100"><span class="impact-inline-score" style="font-size:10.5px;">${Math.round(impact * 100)}</span></span>` : '';
       return `<article class="latest-row ${i === 0 ? 'featured' : ''}" ${action}>${clockMarkup(a.published, a.fetched)}<div class="latest-thumb-slot ${image ? '' : 'empty'}">${image}</div><div class="latest-main"><span class="latest-cat ${topicClass(a.topic)}">${esc((a.topic || 'WORLD').toUpperCase())}</span><h3 ${langAttr(a, a.title)}>${esc(a.title)}</h3><p>${esc(articleMeta(a))}${impactBadge}</p></div><div class="latest-actions">${actionTools(a)}<button class="latest-arrow" type="button" aria-label="Open source" title="Open source">↗</button></div></article>`;
     }).join('');
   }
@@ -2207,7 +2207,7 @@
     const ledgerHtml = `<div class="latest-card">${itemsToShow.length ? itemsToShow.map((x, idx) => {
       const score = aetheriaScoreOf(x);
       const scoreClass = score >= 70 ? 'impact-high' : score >= 40 ? 'impact-medium' : 'impact-low';
-      const impactBadge = `<span class="impact-icon ${scoreClass}" style="display:inline-grid; width:22px; height:22px; border-radius:50%; margin-left:8px; border:1px solid var(--line-2); background:var(--surface); vertical-align:middle;" title="Aetheria Score ${score}/100"><span class="impact-inline-score" style="font-size:10px;">${score}</span></span>`;
+      const impactBadge = `<span class="impact-icon ${scoreClass}" style="display:inline-grid; width:24px; height:24px; border-radius:7px; margin-left:8px; vertical-align:middle;" title="Aetheria Score ${score}/100"><span class="impact-inline-score" style="font-size:10.5px;">${score}</span></span>`;
       const srcs = Number(x.source_count || x.sources || 1);
       const pub = x.latest_published || x.published || x.last_seen;
       const summary = String(x.description || x.reason || '').trim();
@@ -2439,11 +2439,13 @@
   }
 
   function renderSearchPage() {
-    $('mainView').innerHTML = `<section class="route-page"><div class="section-heading"><div><span class="section-kicker">DISCOVERY</span><h1>Search</h1><p class="route-sub">Search live news, events, entities, Indian states, sources, or market symbols (case-insensitive).</p></div></div><div class="route-search" style="position:relative;"><input id="routeSearchInput" type="search" autocomplete="off" placeholder="Search live news, entities, states or tickers…" value="${esc(state.searchQuery || '')}" aria-label="Search live news"><div class="search-suggestions" id="routeSearchSuggestions" aria-live="polite"></div><button id="routeSearchButton" class="btn-primary" type="button">Search</button></div><div class="search-filters-bar" style="display:flex;flex-wrap:wrap;gap:8px;margin:10px 0;"><select id="searchModeFilter" aria-label="Search mode"><option value="articles">Articles</option><option value="events">Events & Claims</option></select><select id="searchCountryFilter" aria-label="Country filter"><option value="">All Countries</option><option value="IN">India</option><option value="US">United States</option><option value="GB">United Kingdom</option></select><input id="searchStateFilter" type="text" placeholder="Indian State / City (e.g. Delhi, Punjab)" aria-label="State or city filter" style="min-width:190px;"><label style="display:inline-flex;align-items:center;gap:4px;font-size:0.88em;"><input id="searchOfficialOnly" type="checkbox"> Official Sources Only</label></div><div class="latest-card" id="searchResults">${state.searchQuery ? loadingRows('Searching live reporting...') : '<div class="empty-state">Enter a search term.</div>'}</div></section>`;
+    $('mainView').innerHTML = `<section class="route-page"><div class="section-heading"><div><span class="section-kicker">DISCOVERY</span><h1>Search</h1><p class="route-sub">Search live news, events, entities, Indian states, sources, or market symbols (case-insensitive).</p></div></div><div class="route-search" style="position:relative;"><input id="routeSearchInput" type="search" autocomplete="off" placeholder="Search live news, entities, states or tickers…" value="${esc(state.searchQuery || '')}" aria-label="Search live news"><div class="search-suggestions" id="routeSearchSuggestions" aria-live="polite"></div><button id="routeSearchButton" class="btn-primary" type="button">Search</button></div><div class="search-filters-bar" style="display:flex;flex-wrap:wrap;gap:8px;margin:10px 0;"><select id="searchModeFilter" aria-label="Search mode"><option value="articles">Articles</option><option value="events">Events & Claims</option></select><select id="searchCountryFilter" aria-label="Country filter"><option value="">All Countries</option><option value="IN">India</option><option value="US">United States</option><option value="GB">United Kingdom</option></select><input id="searchStateFilter" type="text" placeholder="Indian State / City (e.g. Delhi, Punjab)" aria-label="State or city filter" style="min-width:190px;"><label style="display:inline-flex;align-items:center;gap:4px;font-size:0.88em;"><input id="searchOfficialOnly" type="checkbox"> Official Sources Only</label></div><div id="searchAiSummary" class="read-ai-synthesis" hidden></div><div class="latest-card" id="searchResults">${state.searchQuery ? loadingRows('Searching live reporting...') : '<div class="empty-state">Enter a search term.</div>'}</div></section>`;
     $('routeSearchButton').onclick = () => { $('routeSearchSuggestions')?.classList.remove('open'); runRouteSearch(); };
     ['searchModeFilter', 'searchCountryFilter', 'searchOfficialOnly'].forEach(fid => {
       $(fid)?.addEventListener('change', () => { if (($('routeSearchInput')?.value || '').trim()) runRouteSearch(); });
     });
+    $('searchStateFilter')?.addEventListener('keydown', e => { if (e.key === 'Enter' && ($('routeSearchInput')?.value || '').trim()) runRouteSearch(); });
+    $('searchStateFilter')?.addEventListener('change', () => { if (($('routeSearchInput')?.value || '').trim()) runRouteSearch(); });
     $('routeSearchInput').addEventListener('input', () => {
       if (state.routeSearchTimer) clearTimeout(state.routeSearchTimer);
       state.routeSearchTimer = setTimeout(() => updateSearchSuggestions('routeSearchInput', 'routeSearchSuggestions'), 120);
@@ -2488,7 +2490,19 @@
       if (stateF) qs.set('state', stateF);
       if (officialOnly) qs.set('official_only', officialOnly);
       const d = await getJSON(`/api/search?${qs.toString()}`);
-      resultsHost.innerHTML = articleRows(d.results || []);
+      const resList = d.results || [];
+      const sumHost = $('searchAiSummary');
+      if (sumHost) {
+        if (resList.length) {
+          const topTopics = [...new Set(resList.map(r => r.topic).filter(Boolean))].slice(0, 4);
+          const domains = [...new Set(resList.map(r => r.domain).filter(Boolean))].slice(0, 4);
+          sumHost.innerHTML = `<div class="read-ai-syn-head"><div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;"><span class="panel-kicker">AI SEARCH BRIEF</span><strong>${resList.length} live match${resList.length === 1 ? '' : 'es'} for "${esc(q)}"</strong><span class="read-ai-syn-stat">${topTopics.length ? `· Topics: ${esc(topTopics.join(', '))}` : ''}${domains.length ? ` · Sources: ${esc(domains.join(', '))}` : ''}</span></div></div>`;
+          sumHost.hidden = false;
+        } else {
+          sumHost.hidden = true;
+        }
+      }
+      resultsHost.innerHTML = articleRows(resList);
       wireDynamicInteractions();
     } catch {
       resultsHost.innerHTML = '<div class="empty-state">Search is temporarily unavailable.</div>';

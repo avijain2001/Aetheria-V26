@@ -542,7 +542,9 @@ def test_story_stack_freshness_and_important_fluff_isolation():
     assert "LEAD DOSSIER" in app_js
     assert "readRankValue" in app_js
     assert "title=\"Aetheria Score" in app_js
-    assert "apiRes?.ai_mode === 'local_llm'" in app_js
+    assert ".impact-icon.impact-high .impact-inline-score" in idx
+    assert "searchAiSummary" in app_js
+    assert "DISPUTED/CONFLICTING SIGNALS" in (ROOT / "llm_service.py").read_text(encoding="utf-8")
 
 
 def test_llm_service_reranking_and_deterministic_answer():
