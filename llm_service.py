@@ -62,15 +62,45 @@ def is_local_llm_configured() -> bool:
 
 def _rerank_articles_for_question(question: str, articles: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     q_tokens = {w for w in re.findall(r"[a-zA-Z0-9\u0900-\u097F]{3,}", str(question or "").lower())}
+    tier_bonus = {"official": 1.6, "publisher": 0.9, "discovery": 0.2}
     scored: List[Tuple[float, Dict[str, Any]]] = []
     for idx, art in enumerate(articles or []):
-        text = f"{art.get('title') or ''} {art.get('description') or ''}".lower()
-        a_tokens = set(re.findall(r"[a-zA-Z0-9\u0900-\u097F]{3,}", text))
-        overlap = len(q_tokens & a_tokens) if q_tokens else 0
+        title_str = str(art.get("title") or "").lower()
+        desc_str = str(art.get("description") or "").lower()
+        t_tokens = set(re.findall(r"[a-zA-Z0-9\u0900-\u097F]{3,}", title_str))
+        d_tokens = set(re.findall(r"[a-zA-Z0-9\u0900-\u097F]{3,}", desc_str))
+        title_overlap = len(q_tokens & t_tokens) if q_tokens else 0
+        desc_overlap = len(q_tokens & d_tokens) if q_tokens else 0
+        auth = tier_bonus.get(str(art.get("tier") or "").lower(), 0.4)
         recency_bonus = max(0.0, 1.0 - idx * 0.08)
-        scored.append((overlap * 2.0 + recency_bonus, art))
+        len_norm = 1.0 + 0.05 * min(10, len(t_tokens | d_tokens) // 12)
+        score = ((title_overlap * 3.2 + desc_overlap * 1.8) / len_norm) + auth + recency_bonus
+        scored.append((score, art))
     scored.sort(key=lambda x: x[0], reverse=True)
     return [x[1] for x in scored[:6]]
+
+
+def _build_deterministic_grounded_answer(
+    question: str,
+    event: Dict[str, Any],
+    ranked: List[Dict[str, Any]],
+    evidence: Dict[str, Any],
+) -> Optional[str]:
+    if not ranked and not event.get("title"):
+        return None
+    v_state = str(evidence.get("verification_state") or "REPORTED").upper()
+    ind_srcs = int(evidence.get("independent_sources") or len(ranked) or 0)
+    parts: List[str] = []
+    for art in ranked[:3]:
+        src = str(art.get("source_name") or art.get("domain") or "Source").strip()
+        desc = str(art.get("description") or art.get("title") or "").strip()
+        if desc:
+            snippet = desc[:220].rstrip(" .")
+            parts.append(f"[{src}] {snippet}.")
+    if not parts and event.get("summary"):
+        parts.append(str(event.get("summary") or "")[:260])
+    header = f"Evidence status: {v_state} across {ind_srcs} independent source(s)."
+    return f"{header} " + " ".join(parts) if parts else header
 
 
 def _build_evidence_context(event: Dict[str, Any], articles: List[Dict[str, Any]], evidence: Dict[str, Any]) -> str:
@@ -175,4 +205,11 @@ def answer_event_question(
             **base_meta,
         }
 
-    return {"ok": True, "ai_mode": "deterministic_grounded", "answer": None, "sources": sources, **base_meta}
+    det_answer = _build_deterministic_grounded_answer(q, event, ranked, evidence)
+    return {
+        "ok": True,
+        "ai_mode": "deterministic_grounded",
+        "answer": det_answer,
+        "sources": sources,
+        **base_meta,
+    }

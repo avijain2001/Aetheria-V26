@@ -540,3 +540,25 @@ def test_story_stack_freshness_and_important_fluff_isolation():
     assert "santa tracker" in srv
     assert ".read-ai-synthesis" in idx
     assert "LEAD DOSSIER" in app_js
+    assert "Aetheria Intelligence Score" in app_js
+    assert "apiRes?.ai_mode === 'local_llm'" in app_js
+
+
+def test_llm_service_reranking_and_deterministic_answer():
+    import llm_service
+
+    arts = [
+        {"title": "Unrelated market note", "description": "Stocks closed higher.", "tier": "discovery"},
+        {"title": "RBI issues new lending guidelines", "description": "RBI tightened digital lending norms.", "tier": "official", "source_name": "RBI"},
+    ]
+    ranked = llm_service._rerank_articles_for_question("RBI lending guidelines", arts)
+    assert ranked[0]["source_name"] == "RBI"
+    res = llm_service.answer_event_question(
+        "What did RBI announce?",
+        {"title": "RBI lending update", "topic": "Finance"},
+        arts,
+        {"verification_state": "CONFIRMED", "independent_sources": 2},
+    )
+    assert res["ok"] is True
+    assert res["ai_mode"] == "deterministic_grounded"
+    assert res["answer"] and "[RBI]" in res["answer"]

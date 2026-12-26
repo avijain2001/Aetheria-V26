@@ -1201,8 +1201,13 @@
             headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
             body: JSON.stringify({ event_id: eid, question: q })
           }).then(r => r.json());
-          if (apiRes?.ok && apiRes?.ai_mode === 'llm' && apiRes?.answer) {
-            ansBox.innerHTML = `<strong>Aetheria AI Analysis:</strong><div>${esc(apiRes.answer)}</div><div style="margin-top:6px;font-size:11px;color:var(--ink-muted)">Sources: ${esc((apiRes.sources || []).join(', ') || sourceNamesList)}</div>`;
+          if (apiRes?.ok && apiRes?.ai_mode === 'local_llm' && apiRes?.answer) {
+            const mLabel = apiRes.model ? ` (${esc(apiRes.model)}${apiRes.latency_ms ? ` · ${apiRes.latency_ms}ms` : ''})` : '';
+            ansBox.innerHTML = `<strong>Aetheria Local LLM Analysis${mLabel}:</strong><div>${esc(apiRes.answer)}</div><div style="margin-top:6px;font-size:11px;color:var(--ink-muted)">Grounded in ${apiRes.corroborating_sources || sources.length} verified source(s): ${esc((apiRes.sources || []).join(', ') || sourceNamesList)}</div>`;
+            return;
+          }
+          if (apiRes?.ok && apiRes?.answer) {
+            ansBox.innerHTML = `<strong>Aetheria Evidence-Grounded Analysis:</strong><div>${esc(apiRes.answer)}</div><div style="margin-top:6px;font-size:11px;color:var(--ink-muted)">Sources (${apiRes.corroborating_sources || sources.length}): ${esc((apiRes.sources || []).join(', ') || sourceNamesList)}</div>`;
             return;
           }
         } catch (_) {}
@@ -2190,8 +2195,15 @@
     </section>`;
 
     const itemsToShow = filtered.slice(0, 24);
+    const aetheriaScoreOf = (x) => {
+      const imp = storyImpactScore(x);
+      if (imp > 0) return imp;
+      const sig = Number(x.significance || 0);
+      const srcs = Number(x.source_count || x.sources || 1);
+      return Math.min(99, Math.max(10, Math.round(sig * 65 + Math.min(34, srcs * 5))));
+    };
     const ledgerHtml = `<div class="latest-card">${itemsToShow.length ? itemsToShow.map((x, idx) => {
-      const score = storyImpactScore(x);
+      const score = aetheriaScoreOf(x);
       const srcs = Number(x.source_count || x.sources || 1);
       const pub = x.latest_published || x.published || x.last_seen;
       const summary = String(x.description || x.reason || '').trim();
@@ -2200,7 +2212,6 @@
       const image = x.image_url ? `<img src="${esc(x.image_url)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove();this.parentElement.classList.add('empty')">` : '';
       const metaLine = [
         idx === 0 ? 'LEAD DOSSIER' : '',
-        score > 0 ? `Impact ${score}` : '',
         `${srcs} source${srcs === 1 ? '' : 's'}`,
         statusTxt,
         domain,
@@ -2212,6 +2223,7 @@
         <div class="latest-main">
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
             <span class="latest-cat ${topicClass(x.topic)}">${esc((x.topic || 'WORLD').toUpperCase())}</span>
+            <span class="read-dossier-score" title="Aetheria Intelligence Score">Aetheria ${score}</span>
             ${isIndiaRow(x) ? '<span class="read-india-badge">INDIA</span>' : ''}
           </div>
           <h3 ${langAttr(x, x.title)}>${esc(x.title)}</h3>
@@ -2284,7 +2296,9 @@
       if (!top5.length) {
         box.innerHTML = 'No verified live events match that query right now.';
       } else {
-        box.innerHTML = `<strong>Verified Intelligence Brief (${top5.length} developments):</strong><ul>${top5.map(x => `<li><a href="#${esc(x.id)}" data-open-event="${esc(x.id)}">${esc(x.title)}</a> <small style="color:var(--ink-muted)">(${esc(x.topic || 'World')} · ${esc(x.latest_domain || x.domain || 'Aetheria')})</small></li>`).join('')}</ul>`;
+        const totalSrcs = top5.reduce((acc, x) => acc + Number(x.source_count || x.sources || 1), 0);
+        const indiaHits = top5.filter(isIndiaRow).length;
+        box.innerHTML = `<strong>Verified Intelligence Brief (${top5.length} developments · ${totalSrcs} source reports${indiaHits ? ` · ${indiaHits} India-linked` : ''}):</strong><ul>${top5.map(x => `<li><a href="#${esc(x.id)}" data-open-event="${esc(x.id)}">${esc(x.title)}</a> <small style="color:var(--ink-muted)">(Aetheria ${aetheriaScoreOf(x)} · ${esc(x.topic || 'World')} · ${esc(x.latest_domain || x.domain || 'Aetheria')})</small></li>`).join('')}</ul>`;
         box.querySelectorAll('[data-open-event]').forEach(a => a.addEventListener('click', (ev) => { ev.preventDefault(); openStory(a.dataset.openEvent); }));
       }
       box.hidden = false;
