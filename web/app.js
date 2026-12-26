@@ -2123,17 +2123,26 @@
     const h = state.bootstrap?.home || {};
     const pool = [...(h.read_next || []), ...(h.important || []), ...(h.impact || []), ...(h.emerging || []), ...(state.bootstrap?.latest || [])];
     const seen = new Set();
+    const aetheriaScoreOf = (x) => {
+      const imp = storyImpactScore(x);
+      if (imp > 0) return imp;
+      const sig = Number(x.significance || 0);
+      const srcs = Number(x.source_count || x.sources || 1);
+      return Math.min(99, Math.max(10, Math.round(sig * 65 + Math.min(34, srcs * 5))));
+    };
+    const rowTs = (x) => Number(x.latest_published || x.published || x.last_seen || 0);
+    const nowSecRead = Math.floor(Date.now() / 1000);
+    const readRankValue = (x) => {
+      const ageHours = rowTs(x) > 0 ? Math.max(0, (nowSecRead - rowTs(x)) / 3600) : 72;
+      return aetheriaScoreOf(x) - Math.min(45, ageHours * 1.5);
+    };
     const rows = pool.filter(x => {
       const id = String(x?.id || x?.event_id || '');
       if (!id || seen.has(id) || !x?.title) return false;
       x.id = id;
       seen.add(id);
       return true;
-    }).sort((a, b) => {
-      const sa = (storyImpactScore(a) * 1.2) + (Number(a.source_count || a.sources || 1) * 8);
-      const sb = (storyImpactScore(b) * 1.2) + (Number(b.source_count || b.sources || 1) * 8);
-      return sb - sa || Number(b.latest_published || b.published || b.last_seen || 0) - Number(a.latest_published || a.published || a.last_seen || 0);
-    });
+    }).sort((a, b) => readRankValue(b) - readRankValue(a) || aetheriaScoreOf(b) - aetheriaScoreOf(a) || rowTs(b) - rowTs(a));
 
     const isImpactRow = x => storyImpactScore(x) >= 50;
     const isMultiRow = x => Number(x.source_count || x.sources || 1) >= 3;
@@ -2195,15 +2204,10 @@
     </section>`;
 
     const itemsToShow = filtered.slice(0, 24);
-    const aetheriaScoreOf = (x) => {
-      const imp = storyImpactScore(x);
-      if (imp > 0) return imp;
-      const sig = Number(x.significance || 0);
-      const srcs = Number(x.source_count || x.sources || 1);
-      return Math.min(99, Math.max(10, Math.round(sig * 65 + Math.min(34, srcs * 5))));
-    };
     const ledgerHtml = `<div class="latest-card">${itemsToShow.length ? itemsToShow.map((x, idx) => {
       const score = aetheriaScoreOf(x);
+      const scoreClass = score >= 70 ? 'impact-high' : score >= 40 ? 'impact-medium' : 'impact-low';
+      const impactBadge = `<span class="impact-icon ${scoreClass}" style="display:inline-grid; width:22px; height:22px; border-radius:50%; margin-left:8px; border:1px solid var(--line-2); background:var(--surface); vertical-align:middle;" title="Aetheria Score ${score}/100"><span class="impact-inline-score" style="font-size:10px;">${score}</span></span>`;
       const srcs = Number(x.source_count || x.sources || 1);
       const pub = x.latest_published || x.published || x.last_seen;
       const summary = String(x.description || x.reason || '').trim();
@@ -2223,12 +2227,11 @@
         <div class="latest-main">
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
             <span class="latest-cat ${topicClass(x.topic)}">${esc((x.topic || 'WORLD').toUpperCase())}</span>
-            <span class="read-dossier-score" title="Aetheria Intelligence Score">Aetheria ${score}</span>
             ${isIndiaRow(x) ? '<span class="read-india-badge">INDIA</span>' : ''}
           </div>
           <h3 ${langAttr(x, x.title)}>${esc(x.title)}</h3>
           <p>${esc(summary || metaLine)}</p>
-          <p style="font-size:11px;color:var(--ink-muted);margin-top:2px;">${esc(metaLine)}</p>
+          <p style="font-size:11px;color:var(--ink-muted);margin-top:2px;">${esc(metaLine)}${impactBadge}</p>
         </div>
         <div class="latest-actions">${actionTools(x)}<button class="latest-arrow" type="button" aria-label="Open dossier" title="Open dossier">↗</button></div>
       </article>`;

@@ -540,7 +540,8 @@ def test_story_stack_freshness_and_important_fluff_isolation():
     assert "santa tracker" in srv
     assert ".read-ai-synthesis" in idx
     assert "LEAD DOSSIER" in app_js
-    assert "Aetheria Intelligence Score" in app_js
+    assert "readRankValue" in app_js
+    assert "title=\"Aetheria Score" in app_js
     assert "apiRes?.ai_mode === 'local_llm'" in app_js
 
 
