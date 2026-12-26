@@ -51,12 +51,12 @@ HOST = os.environ.get("AETHERIA_HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", os.environ.get("AETHERIA_PORT", "8000")))
 VERSION = "V26.0"
 USER_AGENT = os.environ.get("AETHERIA_USER_AGENT", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Aetheria/26.0 world-intelligence")
-RESOURCE_PROFILE = os.environ.get("AETHERIA_RESOURCE_PROFILE", "").strip().lower()
+RESOURCE_PROFILE = os.environ.get("AETHERIA_RESOURCE_PROFILE", "").strip().lower() or ("performance" if os.environ.get("RENDER") else "balanced")
 _PROFILE_DEFAULTS = {
-    "battery_saver": {"scan": "45.0", "snapshot": "45.0", "telemetry": "30.0", "workers": "3"},
-    "balanced": {"scan": "20.0", "snapshot": "20.0", "telemetry": "15.0", "workers": "6"},
-    "performance": {"scan": "6.0", "snapshot": "6.0", "telemetry": "5.0", "workers": "12"},
-}.get(RESOURCE_PROFILE, {"scan": "2.0", "snapshot": "2.0", "telemetry": "3", "workers": "32"})
+    "battery_saver": {"scan": "45.0", "snapshot": "45.0", "telemetry": "30.0", "workers": "3", "market_poll": "90"},
+    "balanced": {"scan": "20.0", "snapshot": "20.0", "telemetry": "15.0", "workers": "6", "market_poll": "45"},
+    "performance": {"scan": "6.0", "snapshot": "6.0", "telemetry": "5.0", "workers": "12", "market_poll": "20"},
+}.get(RESOURCE_PROFILE, {"scan": "20.0", "snapshot": "20.0", "telemetry": "15.0", "workers": "6", "market_poll": "45"})
 SCAN_SECONDS = float(os.environ.get("AETHERIA_SCAN_SECONDS", _PROFILE_DEFAULTS["scan"]))
 SNAPSHOT_SECONDS = float(os.environ.get("AETHERIA_SNAPSHOT_SECONDS", _PROFILE_DEFAULTS["snapshot"]))
 LEARNING_SECONDS = int(os.environ.get("AETHERIA_LEARNING_SECONDS", "300"))
@@ -213,7 +213,7 @@ CLUSTER_MIN_RARE_DF = int(os.environ.get("AETHERIA_CLUSTER_MIN_RARE_DF", "8"))
 FUTURE_CACHE_SECONDS = float(os.environ.get("AETHERIA_FUTURE_CACHE_SECONDS", "45"))
 FUTURE_CACHE_LOCK = threading.Lock()
 FUTURE_CACHE = {"at": 0.0, "value": []}
-MARKET_POLL_SECONDS = float(os.environ.get("AETHERIA_MARKET_POLL_SECONDS", "15"))
+MARKET_POLL_SECONDS = float(os.environ.get("AETHERIA_MARKET_POLL_SECONDS", _PROFILE_DEFAULTS["market_poll"]))
 MARKET_CACHE_LOCK = threading.Lock()
 MARKET_CACHE = {"at": 0.0, "status": "warming", "groups": []}
 MARKET_REFRESH_INFLIGHT = False
